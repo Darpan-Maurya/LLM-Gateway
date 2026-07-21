@@ -1,0 +1,15 @@
+# Safe default for local demos: alerts are grouped and visible in Alertmanager,
+# but are not sent externally. Copy alertmanager.slack.example.yml over this
+# file (after inserting a secret) to enable Slack delivery in a real deployment.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: local-demo
+  group_by: [alertname, service, provider, model, team_id]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: local-demo

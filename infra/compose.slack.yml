@@ -1,0 +1,7 @@
+# Optional production alert-routing overlay. Run it only with a secret file:
+# docker compose --env-file infra/demo.env -f infra/compose.yaml -f infra/compose.slack.yml up --build
+services:
+  alertmanager:
+    volumes:
+      - ../prometheus/alertmanager.slack.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${SLACK_WEBHOOK_FILE:?Set SLACK_WEBHOOK_FILE to a mounted-secret file}:/etc/alertmanager/secrets/slack_webhook_url:ro

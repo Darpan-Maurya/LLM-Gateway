@@ -1,0 +1,101 @@
+groups:
+  - name: llm_gateway_alerts
+    interval: 30s
+    rules:
+      - alert: GatewayUnavailable
+        expr: up{job="gateway"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "LLM gateway is unreachable"
+          description: "Prometheus cannot scrape the gateway for more than 2 minutes. Client requests may be failing."
+          affected_teams: "all gateway teams"
+          auto_fallback_status: "unknown — the gateway itself cannot be reached"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/gateway-unavailable.md"
+
+      - alert: ProviderHighErrorRate
+        expr: gateway:team_provider_error_ratio5m > 0.05
+        for: 5m
+        labels:
+          severity: page
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "{{ $labels.provider }} {{ $labels.model }} error rate is above 5% for {{ $labels.team_id }}"
+          description: "Provider error rate is {{ $value | humanizePercentage }} over the last 5 minutes for team {{ $labels.team_id }}. Verify provider status and the fallback path."
+          affected_teams: "{{ $labels.team_id }}"
+          auto_fallback_status: "enabled for retryable provider failures; inspect fallback traffic before intervening"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/provider-degraded.md"
+
+      - alert: ProviderP99LatencySlaBreached
+        expr: gateway:provider_p99_latency_seconds5m > 3
+        for: 10m
+        labels:
+          severity: warning
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "{{ $labels.provider }} {{ $labels.model }} P99 latency exceeds 3 seconds"
+          description: "P99 provider latency is {{ $value | humanizeDuration }}. Check traces, provider health, and whether the fallback chain is engaged for teams using this route."
+          affected_teams: "all teams using {{ $labels.provider }}/{{ $labels.model }}"
+          auto_fallback_status: "enabled for retryable timeouts; fallback is visible in the Operations dashboard"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/provider-latency.md"
+
+      - alert: TeamBudgetApproachingCap
+        expr: max by (team_id) (gateway_team_budget_utilization_ratio) >= 0.8
+        for: 10m
+        labels:
+          severity: warning
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "{{ $labels.team_id }} has consumed 80% of its LLM budget"
+          description: "Budget utilization is {{ $value | humanizePercentage }}. Contact the team before requests are blocked."
+          affected_teams: "{{ $labels.team_id }}"
+          auto_fallback_status: "not applicable — budget enforcement happens before provider routing"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/budget-cap.md"
+
+      - alert: TeamBudgetExhausted
+        expr: max by (team_id) (gateway_team_budget_utilization_ratio) >= 1
+        for: 2m
+        labels:
+          severity: page
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "{{ $labels.team_id }} has exhausted its LLM budget"
+          description: "The team has reached its configured budget cap and requests should be rejected with a clear budget error."
+          affected_teams: "{{ $labels.team_id }}"
+          auto_fallback_status: "not applicable — requests are blocked before provider routing"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/budget-cap.md"
+
+      - alert: CircuitBreakerOpen
+        expr: max by (provider, model) (gateway_circuit_breaker_state) == 1
+        for: 1m
+        labels:
+          severity: page
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "Circuit breaker open for {{ $labels.provider }} {{ $labels.model }}"
+          description: "Requests should be routed to the configured fallback while the circuit is open. Confirm affected teams and fallback capacity."
+          affected_teams: "all teams using {{ $labels.provider }}/{{ $labels.model }}"
+          auto_fallback_status: "active — this route is bypassed until its half-open recovery probe succeeds"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/circuit-breaker.md"
+
+      - alert: FallbackRateElevated
+        expr: gateway:fallback_rate5m > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          service: llm-gateway
+          notify_slack: "true"
+        annotations:
+          summary: "Fallback routing is elevated for {{ $labels.team_id }}"
+          description: "More than 0.5 requests/second from {{ $labels.team_id }} are using a fallback route. Check provider health and fallback capacity."
+          affected_teams: "{{ $labels.team_id }}"
+          auto_fallback_status: "active — {{ $labels.from_provider }} is routing to {{ $labels.to_provider }}"
+          runbook_url: "https://github.com/your-org/llm-gateway/blob/main/docs/runbooks/provider-degraded.md"

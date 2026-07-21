@@ -1,0 +1,198 @@
+# Local production-like stack for the LLM Gateway.
+#
+# Run from the repository root:
+#   docker compose -f infra/compose.yaml up --build
+#
+# The gateway is deliberately built from the repository root while its Dockerfile
+# lives in infra/, keeping deployment concerns isolated from application code.
+name: llm-gateway
+
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.gateway
+    image: llm-gateway/gateway:local
+    environment:
+      GATEWAY_ENVIRONMENT: ${APP_ENV:-demo}
+      GATEWAY_LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_CONFIG_PATH: config/teams.yaml
+      GATEWAY_ADMIN_API_KEY: ${GATEWAY_ADMIN_API_KEY:-demo-admin-key}
+      GATEWAY_OPENAI_BASE_URL: http://mock-provider:8001
+      GATEWAY_ANTHROPIC_BASE_URL: http://mock-provider:8001
+      GATEWAY_OLLAMA_BASE_URL: http://mock-provider:8001
+      GATEWAY_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+      OTEL_SERVICE_NAME: llm-gateway
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=llm-gateway,deployment.environment=${APP_ENV:-demo},service.version=${GATEWAY_VERSION:-local}
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${GATEWAY_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      mock-provider:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=2)\""]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: gateway
+      com.llm-gateway.observability: prometheus,opentelemetry
+    networks: [gateway-net]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: rate-limit-store
+    networks: [gateway-net]
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.63.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: redis-metrics
+    networks: [gateway-net]
+
+  mock-provider:
+    build:
+      context: ../mock_providers
+    image: llm-gateway/mock-provider:local
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "${MOCK_PROVIDER_PORT:-8001}:8001"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=2)\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: mock-provider
+      com.llm-gateway.role: deterministic-demo-backend
+    networks: [gateway-net]
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.enable-lifecycle
+      - --web.enable-admin-api
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      gateway:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: metrics-store
+    networks: [gateway-net]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ../prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: alert-routing
+    networks: [gateway-net]
+
+  tempo:
+    image: grafana/tempo:2.5.0
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./tempo.yml:/etc/tempo.yml:ro
+      - tempo-data:/var/tempo
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: trace-store
+    networks: [gateway-net]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.104.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./otel-collector.yml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: telemetry-pipeline
+    networks: [gateway-net]
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-gateway-demo}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+      GF_FEATURE_TOGGLES_ENABLE: traceqlEditor
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+    labels:
+      com.llm-gateway.component: dashboard
+    networks: [gateway-net]
+
+volumes:
+  redis-data:
+  prometheus-data:
+  alertmanager-data:
+  tempo-data:
+  grafana-data:
+
+networks:
+  gateway-net:
+    name: llm-gateway-net

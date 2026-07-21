@@ -1,0 +1,78 @@
+# Demo policy file. It is watched for changes so rate and routing policy can be
+# adjusted without redeploying the gateway. Keep production API keys in a secret
+# manager and reference them through your deployment configuration instead.
+version: 1
+teams:
+  - id: product
+    name: Product Experience
+    api_key: demo-product-key
+    allowed_models: [fast, balanced, premium]
+    priority: realtime
+    rate_limit:
+      requests_per_minute: 120
+      tokens_per_minute: 120000
+      burst_requests: 20
+    budget:
+      daily_usd: 15.00
+      monthly_usd: 250.00
+      warning_threshold: 0.80
+    enrichment:
+      system_prompt: "You are a helpful assistant for Acme's product users."
+      disclaimer: "Do not expose confidential Acme data."
+  - id: analytics
+    name: Analytics Batch
+    api_key: demo-analytics-key
+    allowed_models: [fast, balanced]
+    priority: batch
+    rate_limit:
+      requests_per_minute: 30
+      tokens_per_minute: 30000
+      burst_requests: 5
+    budget:
+      daily_usd: 5.00
+      monthly_usd: 75.00
+      warning_threshold: 0.80
+    enrichment: {}
+routes:
+  fast:
+    tier: fast
+    candidates:
+      - provider: openai
+        model: gpt-4o-mini
+      - provider: anthropic
+        model: claude-3-5-haiku-latest
+      - provider: ollama
+        model: llama3.2
+  balanced:
+    tier: balanced
+    candidates:
+      - provider: openai
+        model: gpt-4o
+      - provider: anthropic
+        model: claude-sonnet-4-20250514
+      - provider: ollama
+        model: llama3.2
+  premium:
+    tier: premium
+    candidates:
+      - provider: anthropic
+        model: claude-sonnet-4-20250514
+      - provider: openai
+        model: gpt-4o
+model_prices_usd_per_million_tokens:
+  gpt-4o-mini:
+    input: 0.15
+    output: 0.60
+  gpt-4o:
+    input: 2.50
+    output: 10.00
+  claude-3-5-haiku-latest:
+    input: 0.80
+    output: 4.00
+  claude-sonnet-4-20250514:
+    input: 3.00
+    output: 15.00
+  llama3.2:
+    input: 0.00
+    output: 0.00
+alerts: []

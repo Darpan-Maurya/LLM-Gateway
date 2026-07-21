@@ -1,0 +1,28 @@
+# Build context: repository root (see infra/compose.yaml).
+# This stays intentionally small and works with the root pyproject.toml supplied
+# by the application implementation.
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000
+
+WORKDIR /app
+
+COPY . /app
+
+RUN if [ -f pyproject.toml ]; then \
+      pip install --upgrade pip && pip install .; \
+    elif [ -f requirements.txt ]; then \
+      pip install --upgrade pip && pip install -r requirements.txt; \
+    else \
+      echo "Expected pyproject.toml or requirements.txt in the repository root" >&2; exit 1; \
+    fi
+
+RUN useradd --create-home --uid 10001 gateway && chown -R gateway:gateway /app
+USER gateway
+
+EXPOSE 8000
+
+CMD ["sh", "-c", "exec uvicorn ${GATEWAY_APP_MODULE:-app.main:app} --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers"]
