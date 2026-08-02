@@ -190,13 +190,24 @@ Two details that are easy to get wrong:
 Saving environment changes redeploys the service.  Alloy starts only when
 `GRAFANA_CLOUD_PROM_URL` is present; the startup logs say which branch it took.
 
-Then import the dashboards.  Find your datasource UIDs under *Connections → Data
-sources*, and run:
+Then import the dashboards.  Get the real datasource UID rather than guessing it:
+open *Connections → Data sources*, click your Prometheus datasource, and read the
+last path segment of the browser URL.
+
+~~~
+https://<stack>.grafana.net/connections/datasources/edit/grafanacloud-prom
+                                                         ^^^^^^^^^^^^^^^^ the UID
+~~~
+
+On Grafana Cloud this is usually just `grafanacloud-prom` (and
+`grafanacloud-traces` for Tempo) — it does **not** include the stack name.  A
+wrong UID is silent: every panel renders "No data" while Explore shows the
+metrics fine.
 
 ~~~bash
 python scripts/grafana_cloud_dashboards.py \
-  --prometheus-uid grafanacloud-<stack>-prom \
-  --tempo-uid grafanacloud-<stack>-traces
+  --prometheus-uid grafanacloud-prom \
+  --tempo-uid grafanacloud-traces
 ~~~
 
 Import the three files written to `build/grafana-cloud/` at *Dashboards → New →

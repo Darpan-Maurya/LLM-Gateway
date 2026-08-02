@@ -178,7 +178,7 @@
     </div>
     <div class="tiles">
       <div class="tile">
-        <div class="tile-label">Teams active</div>
+        <div class="tile-label">Teams configured</div>
         <div class="tile-value" id="stat-teams">—</div>
       </div>
       <div class="tile">
@@ -301,7 +301,10 @@
         var tokens   = sumMetric(text, "gateway_tokens_total");
         var cost     = sumMetric(text, "gateway_cost_usd_total");
         var falls    = sumMetric(text, "gateway_fallbacks_total");
-        var teams    = distinctLabel(text, "gateway_requests_total", "team_id");
+        // Counted off the budget gauge, which carries one series per configured
+        // team. Request labels would also count "unauthenticated" — the team_id
+        // recorded for rejected keys, which is not a team.
+        var teams    = distinctLabel(text, "gateway_team_budget_limit_usd", "team_id");
 
         setText("stat-requests", requests === null ? "0" : compact.format(requests));
         setText("stat-teams", String(teams));

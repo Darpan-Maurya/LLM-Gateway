@@ -61,7 +61,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--prometheus-uid",
         required=True,
-        help="Grafana Cloud Prometheus datasource UID (Connections > Data sources)",
+        help=(
+            "Prometheus datasource UID, usually grafanacloud-prom. Read it from the "
+            "URL at Connections > Data sources > (your Prometheus source); guessing "
+            "it makes every panel render 'No data'."
+        ),
     )
     parser.add_argument(
         "--tempo-uid",
