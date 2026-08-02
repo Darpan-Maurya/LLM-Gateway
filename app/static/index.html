@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Gateway</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f4f4f2;
+    --surface-1: #fcfcfb;
+    --border:    #e2e2dd;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #78776f;
+    --accent:    #2a78d6;
+    --good:      #008300;
+    --warning:   #eda100;
+    --critical:  #d64545;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #121211;
+      --surface-1: #1a1a19;
+      --border:    #33322f;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #8f8e85;
+      --accent:    #3987e5;
+      --good:      #3fa93f;
+      --warning:   #c98500;
+      --critical:  #e56b6b;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1a1a19;
+    --border:    #33322f;
+    --text-primary:   #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted:     #8f8e85;
+    --accent:    #3987e5;
+    --good:      #3fa93f;
+    --warning:   #c98500;
+    --critical:  #e56b6b;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--surface-0);
+    color: var(--text-primary);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 48px 20px 72px; }
+
+  header { margin-bottom: 40px; }
+  h1 { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 10px; }
+  .lede { font-size: 17px; color: var(--text-secondary); margin: 0 0 18px; max-width: 62ch; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag {
+    font-size: 12px; font-family: var(--mono); color: var(--text-secondary);
+    border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
+    background: var(--surface-1);
+  }
+
+  h2 {
+    font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.08em; color: var(--text-muted);
+    margin: 0 0 14px;
+  }
+  section { margin-bottom: 40px; }
+
+  .panel {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 20px;
+  }
+
+  /* Hero figure — exactly one per view. Proportional figures at display size. */
+  .hero { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  .hero-value { font-size: 52px; font-weight: 650; letter-spacing: -0.03em; line-height: 1; }
+  .hero-label { font-size: 14px; color: var(--text-secondary); }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 2px; }
+  .tile { background: var(--surface-1); padding: 14px 16px; }
+  .tile:first-child { border-radius: 8px 0 0 8px; }
+  .tile:last-child  { border-radius: 0 8px 8px 0; }
+  .tile-label { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+  .tile-value { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .stats-wrap { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--border); }
+  .stats-head { background: var(--surface-1); padding: 20px 16px 0; }
+
+  label { display: block; font-size: 12px; color: var(--text-muted); margin-bottom: 5px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  .row > div { flex: 1; min-width: 150px; }
+  input, select, textarea {
+    width: 100%; font-family: var(--mono); font-size: 13px;
+    background: var(--surface-0); color: var(--text-primary);
+    border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px;
+  }
+  textarea { resize: vertical; min-height: 62px; font-family: var(--sans); font-size: 14px; }
+  input:focus, select:focus, textarea:focus {
+    outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent;
+  }
+  button {
+    font-family: var(--sans); font-size: 14px; font-weight: 550;
+    background: var(--accent); color: #fff; border: 0;
+    border-radius: 7px; padding: 10px 20px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { filter: brightness(1.08); }
+  button:disabled { opacity: 0.55; cursor: default; }
+
+  .result { margin-top: 18px; display: none; }
+  .result.show { display: block; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .chip {
+    font-family: var(--mono); font-size: 11.5px; padding: 3px 9px;
+    border-radius: 5px; border: 1px solid var(--border);
+    background: var(--surface-0); color: var(--text-secondary);
+  }
+  .chip b { font-weight: 600; color: var(--text-primary); }
+  .chip.good     { border-color: var(--good);     color: var(--good); }
+  .chip.warning  { border-color: var(--warning);  color: var(--warning); }
+  .chip.critical { border-color: var(--critical); color: var(--critical); }
+  .output {
+    font-family: var(--mono); font-size: 13px; white-space: pre-wrap;
+    word-break: break-word; background: var(--surface-0);
+    border: 1px solid var(--border); border-radius: 7px; padding: 12px;
+    margin: 0; color: var(--text-primary); max-height: 320px; overflow: auto;
+  }
+  .hint { font-size: 12.5px; color: var(--text-muted); margin: 10px 0 0; }
+
+  .links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .links a {
+    font-size: 13.5px; color: var(--text-primary); text-decoration: none;
+    border: 1px solid var(--border); border-radius: 7px;
+    padding: 8px 14px; background: var(--surface-1);
+  }
+  .links a:hover { border-color: var(--accent); color: var(--accent); }
+  footer { font-size: 12.5px; color: var(--text-muted); border-top: 1px solid var(--border); padding-top: 18px; }
+  code { font-family: var(--mono); font-size: 0.92em; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>LLM Gateway</h1>
+  <p class="lede">
+    A provider-neutral gateway that enforces team policy, distributed rate limits
+    and budgets, and resilient fallback routing across OpenAI, Anthropic, and
+    Ollama — behind one OpenAI-compatible endpoint.
+  </p>
+  <div class="tags">
+    <span class="tag">OpenAI-compatible</span>
+    <span class="tag">per-team limits</span>
+    <span class="tag">budget caps</span>
+    <span class="tag">circuit breaker</span>
+    <span class="tag">automatic failover</span>
+    <span class="tag">Prometheus + OpenTelemetry</span>
+  </div>
+</header>
+
+<section>
+  <h2>Live traffic</h2>
+  <div class="stats-wrap">
+    <div class="stats-head">
+      <div class="hero">
+        <span class="hero-value" id="stat-requests">—</span>
+        <span class="hero-label">requests served since this instance started</span>
+      </div>
+    </div>
+    <div class="tiles">
+      <div class="tile">
+        <div class="tile-label">Teams active</div>
+        <div class="tile-value" id="stat-teams">—</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Tokens processed</div>
+        <div class="tile-value" id="stat-tokens">—</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Spend tracked</div>
+        <div class="tile-value" id="stat-cost">—</div>
+      </div>
+      <div class="tile">
+        <div class="tile-label">Fallbacks</div>
+        <div class="tile-value" id="stat-fallbacks">—</div>
+      </div>
+    </div>
+  </div>
+  <p class="hint">
+    Read live from <code>/metrics</code>, the same Prometheus endpoint that feeds the
+    Grafana dashboards. Refreshes every 10s.
+  </p>
+</section>
+
+<section>
+  <h2>Try it</h2>
+  <div class="panel">
+    <div class="row">
+      <div>
+        <label for="key">Team API key</label>
+        <input id="key" value="demo-product-key" spellcheck="false">
+      </div>
+      <div>
+        <label for="model">Model tier</label>
+        <select id="model">
+          <option value="fast">fast</option>
+          <option value="balanced">balanced</option>
+          <option value="premium">premium</option>
+        </select>
+      </div>
+    </div>
+    <div style="margin-bottom:14px">
+      <label for="msg">Message</label>
+      <textarea id="msg">Explain what an LLM gateway does, in one sentence.</textarea>
+    </div>
+    <button id="send">Send request</button>
+
+    <div class="result" id="result">
+      <div class="chips" id="chips"></div>
+      <pre class="output" id="output"></pre>
+    </div>
+
+    <p class="hint">
+      Upstream providers are deterministic in-repo mocks, so this costs nothing and
+      never leaves the deployment. The routing, policy, limit, budget, and failover
+      logic is the real thing — send enough requests and you will be rate-limited.
+    </p>
+  </div>
+</section>
+
+<section>
+  <h2>Explore</h2>
+  <div class="links">
+    <a href="/docs">Interactive API docs</a>
+    <a href="/redoc">Reference</a>
+    <a href="/metrics">Raw metrics</a>
+    <a href="/healthz">Health</a>
+    <a href="https://github.com/Darpan-Maurya/LLM-Gateway">Source on GitHub</a>
+  </div>
+</section>
+
+<footer>
+  Rate limits, budgets, and routing policy are hot-reloadable per team. Errors follow
+  the OpenAI error shape: <code>429</code> with <code>Retry-After</code> when a limit is
+  hit, <code>402</code> once a budget is spent.
+</footer>
+
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+  // Sum every sample of a Prometheus counter, ignoring its labels.
+  function sumMetric(text, name) {
+    var total = 0;
+    var found = false;
+    var lines = text.split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (line.charCodeAt(0) === 35 /* # */) continue;
+      if (line.lastIndexOf(name, 0) !== 0) continue;
+      var next = line.charAt(name.length);
+      if (next !== "{" && next !== " ") continue;
+      var value = parseFloat(line.slice(line.lastIndexOf(" ") + 1));
+      if (!isNaN(value)) { total += value; found = true; }
+    }
+    return found ? total : null;
+  }
+
+  // Distinct label values across all samples of a metric.
+  function distinctLabel(text, name, label) {
+    var seen = {};
+    var pattern = new RegExp("^" + name + "\\{[^}]*" + label + '="([^"]*)"');
+    var lines = text.split("\n");
+    for (var i = 0; i < lines.length; i++) {
+      var match = pattern.exec(lines[i]);
+      if (match) seen[match[1]] = true;
+    }
+    return Object.keys(seen).length;
+  }
+
+  function setText(id, value) { document.getElementById(id).textContent = value; }
+
+  function refreshStats() {
+    fetch("/metrics", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function (text) {
+        var requests = sumMetric(text, "gateway_requests_total");
+        var tokens   = sumMetric(text, "gateway_tokens_total");
+        var cost     = sumMetric(text, "gateway_cost_usd_total");
+        var falls    = sumMetric(text, "gateway_fallbacks_total");
+        var teams    = distinctLabel(text, "gateway_requests_total", "team_id");
+
+        setText("stat-requests", requests === null ? "0" : compact.format(requests));
+        setText("stat-teams", String(teams));
+        setText("stat-tokens", tokens === null ? "0" : compact.format(tokens));
+        setText("stat-cost", cost === null ? "$0.00" : "$" + (cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)));
+        setText("stat-fallbacks", falls === null ? "0" : compact.format(falls));
+      })
+      .catch(function () { setText("stat-requests", "—"); });
+  }
+
+  function chip(label, value, tone) {
+    return '<span class="chip' + (tone ? " " + tone : "") + '">' +
+           label + " <b>" + value + "</b></span>";
+  }
+
+  var button = document.getElementById("send");
+
+  button.addEventListener("click", function () {
+    var key = document.getElementById("key").value.trim();
+    var model = document.getElementById("model").value;
+    var message = document.getElementById("msg").value;
+
+    button.disabled = true;
+    button.textContent = "Sending…";
+
+    var started = performance.now();
+
+    fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+      body: JSON.stringify({ model: model, messages: [{ role: "user", content: message }] })
+    })
+      .then(function (response) {
+        return response.text().then(function (raw) {
+          var elapsed = Math.round(performance.now() - started);
+          var body;
+          try { body = JSON.parse(raw); } catch (e) { body = null; }
+
+          var chips = [];
+          var tone = response.ok ? "good" : (response.status === 429 || response.status === 402 ? "warning" : "critical");
+          chips.push(chip("status", response.status, tone));
+          chips.push(chip("round trip", elapsed + " ms"));
+
+          var upstream = response.headers.get("x-provider-latency-ms");
+          if (upstream) chips.push(chip("upstream", Math.round(parseFloat(upstream)) + " ms"));
+          var overhead = response.headers.get("x-gateway-overhead-ms");
+          if (overhead) chips.push(chip("gateway overhead", parseFloat(overhead).toFixed(1) + " ms"));
+
+          var gateway = body && body.gateway ? body.gateway : {};
+          var provider = response.headers.get("x-gateway-provider") || gateway.provider;
+          if (provider) chips.push(chip("provider", provider));
+          if (body && body.model) chips.push(chip("model served", body.model));
+
+          var fellBack = response.headers.get("x-gateway-fallback-used") === "true" || gateway.fallback_used === true;
+          if (fellBack) chips.push(chip("fallback", "used", "warning"));
+
+          var retry = response.headers.get("retry-after");
+          if (retry) chips.push(chip("retry after", retry + "s", "warning"));
+
+          document.getElementById("chips").innerHTML = chips.join("");
+
+          var output;
+          if (response.ok && body && body.choices && body.choices[0]) {
+            output = body.choices[0].message.content;
+          } else if (body && body.error) {
+            output = body.error.message + "\n\ntype: " + body.error.type + "\ncode: " + body.error.code;
+          } else {
+            output = raw;
+          }
+          document.getElementById("output").textContent = output;
+          document.getElementById("result").classList.add("show");
+          refreshStats();
+        });
+      })
+      .catch(function (error) {
+        document.getElementById("chips").innerHTML = chip("network error", "request failed", "critical");
+        document.getElementById("output").textContent = String(error);
+        document.getElementById("result").classList.add("show");
+      })
+      .then(function () {
+        button.disabled = false;
+        button.textContent = "Send request";
+      });
+  });
+
+  refreshStats();
+  setInterval(refreshStats, 10000);
+})();
+</script>
+</body>
+</html>

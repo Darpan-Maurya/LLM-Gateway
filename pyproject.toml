@@ -36,6 +36,11 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+# The demo console at / is a data file, so it must be declared explicitly or an
+# installed wheel serves the JSON fallback instead of the page.
+[tool.setuptools.package-data]
+app = ["static/*.html"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]

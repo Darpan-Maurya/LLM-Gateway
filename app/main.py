@@ -51,6 +51,10 @@ from app.telemetry import (
 
 logger = logging.getLogger(__name__)
 
+# Resolved against this module rather than the working directory so the console
+# is found whether the package runs from the repository or from site-packages.
+LANDING_PAGE = Path(__file__).parent / "static" / "index.html"
+
 
 def _registry(settings: Settings, testing: bool) -> ProviderRegistry:
     if testing:
@@ -441,6 +445,24 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
     async def metrics() -> Response:
         payload, content_type = metrics_payload()
         return Response(content=payload, media_type=content_type)
+
+    @app.get("/", include_in_schema=False)
+    async def landing() -> Response:
+        """Serve the demo console so a deployed gateway has a human entry point.
+
+        Read per request rather than cached at import so the page can be edited
+        against a reloading dev server; it is a single small file on the local
+        filesystem.
+        """
+        try:
+            page = LANDING_PAGE.read_text(encoding="utf-8")
+        except OSError:
+            # An API-only deployment that trimmed static assets should still run.
+            return Response(
+                content='{"service":"llm-gateway","docs":"/docs","health":"/healthz"}',
+                media_type="application/json",
+            )
+        return Response(content=page, media_type="text/html; charset=utf-8")
 
     @app.get("/v1/models", tags=["gateway"])
     async def models(request: Request) -> dict[str, Any]:

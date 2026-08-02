@@ -21,6 +21,20 @@ async def test_healthz_is_public_and_reports_status(client: httpx.AsyncClient) -
     assert payload["status"] in {"ok", "healthy", "degraded"}
 
 
+async def test_root_serves_the_demo_console(client: httpx.AsyncClient) -> None:
+    """A deployed gateway needs a human entry point, not a 404 at its root."""
+    response = await client.get("/")
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/html")
+    body = response.text
+    assert "<title>LLM Gateway</title>" in body
+    # The console reads /metrics and posts to the public chat route; if either
+    # path moves, the page silently stops working.
+    assert "/v1/chat/completions" in body
+    assert "/metrics" in body
+
+
 async def test_chat_requires_bearer_auth(
     client: httpx.AsyncClient, completion_payload: dict[str, Any]
 ) -> None:
