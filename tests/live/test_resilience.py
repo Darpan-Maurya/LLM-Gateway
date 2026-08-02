@@ -19,16 +19,13 @@ import httpx
 import pytest
 import pytest_asyncio
 
-
 LIVE_URL = os.getenv("GATEWAY_LIVE_URL", "http://127.0.0.1:8000")
 MOCK_CONTROL_URL = os.getenv("GATEWAY_MOCK_CONTROL_URL", "http://127.0.0.1:8001")
 PRODUCT_API_KEY = os.getenv("GATEWAY_TEST_PRODUCT_KEY", "demo-product-key")
 ADMIN_API_KEY = os.getenv("GATEWAY_TEST_ADMIN_KEY", "demo-admin-key")
 RUN_LIVE = os.getenv("GATEWAY_RUN_LIVE_RESILIENCE") == "1"
 CIRCUIT_THRESHOLD = int(os.getenv("GATEWAY_LIVE_CIRCUIT_FAILURE_THRESHOLD", "5"))
-CIRCUIT_COOLDOWN_SECONDS = float(
-    os.getenv("GATEWAY_LIVE_CIRCUIT_COOLDOWN_SECONDS", "20")
-)
+CIRCUIT_COOLDOWN_SECONDS = float(os.getenv("GATEWAY_LIVE_CIRCUIT_COOLDOWN_SECONDS", "20"))
 
 
 pytestmark = [

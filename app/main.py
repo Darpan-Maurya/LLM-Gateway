@@ -63,13 +63,22 @@ def _registry(settings: Settings, testing: bool) -> ProviderRegistry:
                 settings.openai_base_url,
                 settings.openai_api_key,
                 settings.provider_timeout_seconds,
+                settings.provider_max_connections,
+                settings.provider_max_keepalive_connections,
             ),
             AnthropicAdapter(
                 settings.anthropic_base_url,
                 settings.anthropic_api_key,
                 settings.provider_timeout_seconds,
+                settings.provider_max_connections,
+                settings.provider_max_keepalive_connections,
             ),
-            OllamaAdapter(settings.ollama_base_url, settings.provider_timeout_seconds),
+            OllamaAdapter(
+                settings.ollama_base_url,
+                settings.provider_timeout_seconds,
+                settings.provider_max_connections,
+                settings.provider_max_keepalive_connections,
+            ),
         ]
     )
 
@@ -329,7 +338,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         provider_registry,
         ResilientLimiter(runtime_settings.redis_url, runtime_settings.redis_required),
         BudgetManager(runtime_settings.redis_url, runtime_settings.redis_required),
-        PriorityScheduler(),
+        PriorityScheduler(workers=runtime_settings.upstream_concurrency),
         fallback_router,
         health_monitor,
         circuits,
@@ -667,6 +676,9 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
                         ) from exc
                     candidate = admitted.served_candidate or prepared.route.candidates[0]
                     duration = time.perf_counter() - started_at
+                    duration_ms = duration * 1_000
+                    provider_latency_ms = admitted.provider_latency_ms
+                    gateway_overhead_ms = max(0.0, duration_ms - provider_latency_ms)
                     with span_scope(
                         "gateway.response_delivery",
                         **{
@@ -698,7 +710,12 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
                             priority=team.priority,
                             duration_seconds=duration,
                         )
-                        headers = {}
+                        headers = {
+                            "X-Gateway-Provider": candidate.provider,
+                            "X-Gateway-Fallback-Used": str(admitted.fallback_used).lower(),
+                            "X-Provider-Latency-Ms": f"{provider_latency_ms:.3f}",
+                            "X-Gateway-Overhead-Ms": f"{gateway_overhead_ms:.3f}",
+                        }
                         if trace_id := current_trace_id():
                             headers["X-Trace-ID"] = trace_id
                         response = JSONResponse(completion.as_openai(), headers=headers)
@@ -763,6 +780,18 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             root_span.set_attribute("http.response.status_code", exc.status_code)
             with (
                 trace.use_span(root_span, end_on_exit=False),
+                trace_context(
+                    **{
+                        "gateway.team_id": metric_team_id,
+                        "llm.request.model": metric_requested_model,
+                        "llm.response.model": served_model,
+                        "gateway.priority": metric_priority,
+                        "gen_ai.usage.input_tokens": 0,
+                        "gen_ai.usage.output_tokens": 0,
+                        "gateway.cost_usd": 0.0,
+                        "gateway.latency_ms": round(duration * 1_000, 3),
+                    }
+                ),
                 span_scope(
                     "gateway.response_delivery",
                     **{
@@ -794,6 +823,30 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             root_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
             root_span.set_attribute("gateway.error_type", "internal_error")
             root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
+            with (
+                trace.use_span(root_span, end_on_exit=False),
+                trace_context(
+                    **{
+                        "gateway.team_id": team.id if team else "unauthenticated",
+                        "llm.request.model": prepared.requested_model if prepared else "unrouted",
+                        "llm.response.model": served_model,
+                        "gateway.priority": team.priority if team else "unknown",
+                        "gen_ai.usage.input_tokens": 0,
+                        "gen_ai.usage.output_tokens": 0,
+                        "gateway.cost_usd": 0.0,
+                        "gateway.latency_ms": round(duration * 1_000, 3),
+                    }
+                ),
+                span_scope(
+                    "gateway.response_delivery",
+                    **{
+                        "gateway.outcome": "gateway_error",
+                        "gateway.error_type": "internal_error",
+                        "gateway.latency_ms": round(duration * 1_000, 3),
+                    },
+                ),
+            ):
+                pass
             raise
         finally:
             if not stream_owns_root:

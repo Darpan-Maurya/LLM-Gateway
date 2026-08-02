@@ -1,0 +1,32 @@
+// Metrics shipper for the free Render demo.
+//
+// Unlike the Fly deployment, the gateway is in the same container here, so the
+// scrape target is loopback rather than a private-network address. Metric
+// names, labels, and semantics are unchanged — see
+// infra/observability-contract.md before altering anything here.
+
+prometheus.scrape "gateway" {
+  targets = [
+    {
+      __address__ = "127.0.0.1:" + coalesce(sys.env("PORT"), "10000"),
+      job         = "llm-gateway",
+      instance    = "render-free",
+    },
+  ]
+
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROM_USER")
+      password = sys.env("GRAFANA_CLOUD_PROM_PASSWORD")
+    }
+  }
+}

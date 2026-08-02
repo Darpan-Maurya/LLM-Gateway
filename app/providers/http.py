@@ -12,17 +12,45 @@ from app.providers.base import ProviderError
 
 
 class HTTPProviderMixin:
+    """Own one bounded, keep-alive-enabled client per upstream adapter.
+
+    Creating a TCP client for every request is expensive and exhausts ephemeral
+    ports under a real load test. ``httpx.AsyncClient`` is safe to share across
+    concurrent tasks, so adapters keep it for their full application lifetime
+    and the registry closes it during shutdown.
+    """
+
     name: str
     base_url: str
     timeout_seconds: float
+    max_connections: int
+    max_keepalive_connections: int
 
     def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout_seconds)
+        client = getattr(self, "_shared_http_client", None)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                base_url=self.base_url,
+                timeout=self.timeout_seconds,
+                limits=httpx.Limits(
+                    max_connections=self.max_connections,
+                    max_keepalive_connections=self.max_keepalive_connections,
+                    keepalive_expiry=30.0,
+                ),
+            )
+            self._shared_http_client = client
+        return client
+
+    async def close(self) -> None:
+        client = getattr(self, "_shared_http_client", None)
+        if client is not None and not client.is_closed:
+            await client.aclose()
 
     def _error_from_response(self, response: httpx.Response) -> ProviderError:
         try:
             payload: Any = response.json()
-            message = payload.get("error", {}).get("message") or payload.get("message") or response.text
+            error_message = payload.get("error", {}).get("message")
+            message = error_message or payload.get("message") or response.text
         except (ValueError, AttributeError):
             message = response.text
         retryable = response.status_code == 429 or response.status_code >= 500

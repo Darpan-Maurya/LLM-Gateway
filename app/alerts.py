@@ -32,7 +32,9 @@ class AlertService:
         rules = [
             rule
             for rule in policy.alerts
-            if rule.team_id == team.id and rule.event_type == "budget_threshold" and utilization >= rule.threshold
+            if rule.team_id == team.id
+            and rule.event_type == "budget_threshold"
+            and utilization >= rule.threshold
         ]
         # A default internal event makes the 80% warning observable even before
         # an administrator adds a custom rule.

@@ -37,7 +37,9 @@ class BudgetReservation:
 
 
 class BudgetStore(Protocol):
-    async def reserve(self, team_id: str, policy: BudgetPolicy, amount_usd: float) -> BudgetDecision: ...
+    async def reserve(
+        self, team_id: str, policy: BudgetPolicy, amount_usd: float
+    ) -> BudgetDecision: ...
 
     async def settle(self, reservation: BudgetReservation, actual_usd: float) -> None: ...
 
@@ -61,7 +63,9 @@ class InMemoryBudgetStore:
         current = now or datetime.now(UTC)
         return current.strftime("%Y-%m-%d"), current.strftime("%Y-%m")
 
-    async def reserve(self, team_id: str, policy: BudgetPolicy, amount_usd: float) -> BudgetDecision:
+    async def reserve(
+        self, team_id: str, policy: BudgetPolicy, amount_usd: float
+    ) -> BudgetDecision:
         day, month = self._periods()
         async with self._lock:
             daily = self._spend.get((team_id, day), 0.0)
@@ -74,7 +78,10 @@ class InMemoryBudgetStore:
             monthly += amount_usd
             self._spend[(team_id, day)] = daily
             self._spend[(team_id, month)] = monthly
-            warning = max(daily / policy.daily_usd, monthly / policy.monthly_usd) >= policy.warning_threshold
+            warning = (
+                max(daily / policy.daily_usd, monthly / policy.monthly_usd)
+                >= policy.warning_threshold
+            )
             return BudgetDecision(True, daily, monthly, warning=warning)
 
     async def remember(self, reservation: BudgetReservation) -> None:
@@ -161,7 +168,9 @@ return 1
             3600, int((next_month - current).total_seconds()) + 86_400
         )
 
-    async def reserve(self, team_id: str, policy: BudgetPolicy, amount_usd: float) -> BudgetDecision:
+    async def reserve(
+        self, team_id: str, policy: BudgetPolicy, amount_usd: float
+    ) -> BudgetDecision:
         day_key, month_key = self._keys(team_id)
         daily_ttl, monthly_ttl = self._ttls()
         result = await self.client.eval(
@@ -190,7 +199,9 @@ return 1
 
     async def settle(self, reservation: BudgetReservation, actual_usd: float) -> None:
         day_key, month_key = self._keys(reservation.team_id, reservation.created_at)
-        await self.client.eval(self._ADJUST, 2, day_key, month_key, actual_usd - reservation.estimated_usd)
+        await self.client.eval(
+            self._ADJUST, 2, day_key, month_key, actual_usd - reservation.estimated_usd
+        )
 
     async def status(self, team_id: str, policy: BudgetPolicy) -> dict[str, float | str]:
         day_key, month_key = self._keys(team_id)
@@ -219,7 +230,9 @@ class BudgetManager:
         self.redis_required = redis_required
         self.degraded = False
 
-    async def reserve(self, team_id: str, policy: BudgetPolicy, amount_usd: float) -> tuple[BudgetDecision, BudgetReservation | None]:
+    async def reserve(
+        self, team_id: str, policy: BudgetPolicy, amount_usd: float
+    ) -> tuple[BudgetDecision, BudgetReservation | None]:
         try:
             if self.primary:
                 decision = await self.primary.reserve(team_id, policy, amount_usd)

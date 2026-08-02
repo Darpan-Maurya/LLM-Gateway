@@ -19,15 +19,15 @@ import os
 import re
 import time
 from collections import deque
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Literal
+from datetime import UTC, datetime
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-
 
 ProviderName = Literal["openai", "anthropic", "ollama"]
 FailureMode = Literal["none", "http_error", "rate_limit", "timeout", "disconnect"]
@@ -96,9 +96,7 @@ class ProviderTelemetry:
             "successes": self.successes,
             "errors": self.errors,
             "aborted": self.aborted,
-            "average_latency_ms": round(self.latency_total_ms / completed, 2)
-            if completed
-            else 0.0,
+            "average_latency_ms": round(self.latency_total_ms / completed, 2) if completed else 0.0,
             "last_request_at": self.last_request_at,
             "last_status_code": self.last_status_code,
         }
@@ -165,9 +163,7 @@ class MockState:
         self._telemetry: dict[ProviderName, ProviderTelemetry] = {
             provider: ProviderTelemetry() for provider in PROVIDERS
         }
-        self._records: deque[dict[str, Any]] = deque(
-            maxlen=_env_int("MOCK_REQUEST_LOG_LIMIT", 500)
-        )
+        self._records: deque[dict[str, Any]] = deque(maxlen=_env_int("MOCK_REQUEST_LOG_LIMIT", 500))
 
     async def begin(
         self,
@@ -312,7 +308,7 @@ app = FastAPI(
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _provider_or_404(provider: str) -> ProviderName:
@@ -389,9 +385,7 @@ def _apply_request_overrides(plan: RequestPlan, request: Request) -> RequestPlan
 
     if updates:
         try:
-            behavior = ProviderBehavior.model_validate(
-                {**behavior.model_dump(), **updates}
-            )
+            behavior = ProviderBehavior.model_validate({**behavior.model_dump(), **updates})
         except ValidationError as exc:
             raise HTTPException(status_code=400, detail=exc.errors()) from exc
 
@@ -605,9 +599,7 @@ async def _openai_stream(
     yield _sse(
         {
             **common,
-            "choices": [
-                {"index": 0, "delta": {}, "logprobs": None, "finish_reason": "stop"}
-            ],
+            "choices": [{"index": 0, "delta": {}, "logprobs": None, "finish_reason": "stop"}],
         }
     )
     if include_usage:
@@ -677,27 +669,33 @@ async def _ollama_stream(
     for chunk in _split_chunks(text, plan.behavior.stream_chunk_size):
         if plan.behavior.stream_chunk_delay_ms:
             await asyncio.sleep(plan.behavior.stream_chunk_delay_ms / 1_000)
-        yield json.dumps(
+        yield (
+            json.dumps(
+                {
+                    "model": plan.model,
+                    "created_at": created_at,
+                    "message": {"role": "assistant", "content": chunk},
+                    "done": False,
+                },
+                separators=(",", ":"),
+            )
+            + "\n"
+        )
+    yield (
+        json.dumps(
             {
                 "model": plan.model,
                 "created_at": created_at,
-                "message": {"role": "assistant", "content": chunk},
-                "done": False,
+                "message": {"role": "assistant", "content": ""},
+                "done": True,
+                "done_reason": "stop",
+                "prompt_eval_count": input_tokens,
+                "eval_count": output_tokens,
             },
             separators=(",", ":"),
-        ) + "\n"
-    yield json.dumps(
-        {
-            "model": plan.model,
-            "created_at": created_at,
-            "message": {"role": "assistant", "content": ""},
-            "done": True,
-            "done_reason": "stop",
-            "prompt_eval_count": input_tokens,
-            "eval_count": output_tokens,
-        },
-        separators=(",", ":"),
-    ) + "\n"
+        )
+        + "\n"
+    )
 
 
 async def _stream_with_accounting(
@@ -863,21 +861,21 @@ async def provider_health(provider: str) -> JSONResponse:
     )
 
 
-@app.post("/v1/chat/completions", tags=["OpenAI"])
+@app.post("/v1/chat/completions", tags=["OpenAI"], response_model=None)
 async def openai_chat_completions(
     request: Request, payload: dict[str, Any] = Body(...)
 ) -> JSONResponse | StreamingResponse:
     return await _handle_chat("openai", "/v1/chat/completions", payload, request)
 
 
-@app.post("/v1/messages", tags=["Anthropic"])
+@app.post("/v1/messages", tags=["Anthropic"], response_model=None)
 async def anthropic_messages(
     request: Request, payload: dict[str, Any] = Body(...)
 ) -> JSONResponse | StreamingResponse:
     return await _handle_chat("anthropic", "/v1/messages", payload, request)
 
 
-@app.post("/api/chat", tags=["Ollama"])
+@app.post("/api/chat", tags=["Ollama"], response_model=None)
 async def ollama_chat(
     request: Request, payload: dict[str, Any] = Body(...)
 ) -> JSONResponse | StreamingResponse:
@@ -985,4 +983,3 @@ async def apply_scenario(provider: str, scenario: str) -> dict[str, Any]:
             detail={"message": f"Unknown scenario '{scenario}'", "scenarios": sorted(scenarios)},
         )
     return await state.configure((known_provider,), _parse_patch(patch_data))
-

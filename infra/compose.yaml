@@ -22,6 +22,9 @@ services:
       GATEWAY_OPENAI_BASE_URL: http://mock-provider:8001
       GATEWAY_ANTHROPIC_BASE_URL: http://mock-provider:8001
       GATEWAY_OLLAMA_BASE_URL: http://mock-provider:8001
+      GATEWAY_PROVIDER_MAX_CONNECTIONS: ${GATEWAY_PROVIDER_MAX_CONNECTIONS:-512}
+      GATEWAY_PROVIDER_MAX_KEEPALIVE_CONNECTIONS: ${GATEWAY_PROVIDER_MAX_KEEPALIVE_CONNECTIONS:-256}
+      GATEWAY_UPSTREAM_CONCURRENCY: ${GATEWAY_UPSTREAM_CONCURRENCY:-256}
       GATEWAY_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
       OTEL_SERVICE_NAME: llm-gateway
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
@@ -47,6 +50,22 @@ services:
     labels:
       com.llm-gateway.component: gateway
       com.llm-gateway.observability: prometheus,opentelemetry
+    networks: [gateway-net]
+
+  demo-setup:
+    image: llm-gateway/gateway:local
+    command:
+      ["python", "scripts/setup_demo.py", "--url", "http://gateway:8000", "--wait-seconds", "60"]
+    environment:
+      GATEWAY_ADMIN_API_KEY: ${GATEWAY_ADMIN_API_KEY:-demo-admin-key}
+      DEMO_REALTIME_API_KEY: ${DEMO_REALTIME_API_KEY:-demo-realtime-key}
+      DEMO_BATCH_API_KEY: ${DEMO_BATCH_API_KEY:-demo-batch-key}
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: "no"
+    labels:
+      com.llm-gateway.component: reviewer-demo-bootstrap
     networks: [gateway-net]
 
   redis:

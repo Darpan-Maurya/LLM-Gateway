@@ -10,14 +10,15 @@ import asyncio
 import os
 
 import pytest
-from redis import asyncio as redis_async
-
 from app.config import BudgetPolicy, RateLimitPolicy, TeamPolicy
 from app.limits import RedisTokenBucketLimiter
-
+from redis import asyncio as redis_async
 
 REDIS_URL = os.getenv("GATEWAY_REDIS_TEST_URL")
-pytestmark = [pytest.mark.integration, pytest.mark.skipif(not REDIS_URL, reason="Redis test URL not configured")]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not REDIS_URL, reason="Redis test URL not configured"),
+]
 
 
 async def test_redis_token_bucket_is_atomic_under_concurrency() -> None:

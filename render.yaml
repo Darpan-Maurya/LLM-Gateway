@@ -1,0 +1,57 @@
+# Render Blueprint for the free public demo.
+#
+# One free web service running the gateway, the deterministic mock provider,
+# and an optional metrics shipper in a single container — see
+# deploy/render/Dockerfile and docs/DEPLOY_RENDER.md.
+#
+# Deploy at https://dashboard.render.com/blueprints (New > Blueprint Instance).
+
+services:
+  - type: web
+    name: llm-gateway
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+
+    envVars:
+      - key: GATEWAY_ENVIRONMENT
+        value: render
+      - key: GATEWAY_LOG_LEVEL
+        value: INFO
+      - key: GATEWAY_CONFIG_PATH
+        value: config/teams.yaml
+
+      # Every provider adapter targets the colocated mock, so the public demo
+      # needs no upstream credentials and costs nothing per request.
+      - key: GATEWAY_OPENAI_BASE_URL
+        value: http://127.0.0.1:9001
+      - key: GATEWAY_ANTHROPIC_BASE_URL
+        value: http://127.0.0.1:9001
+      - key: GATEWAY_OLLAMA_BASE_URL
+        value: http://127.0.0.1:9001
+
+      - key: OTEL_SERVICE_NAME
+        value: llm-gateway
+      - key: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+
+      # Generated once by Render, never committed. Read it from the dashboard:
+      # the /admin/* routes create teams and change budgets.
+      - key: GATEWAY_ADMIN_API_KEY
+        generateValue: true
+
+    # Optional, added in the dashboard under Environment rather than here so a
+    # blank value never blocks the first deploy. All are documented in
+    # docs/DEPLOY_RENDER.md:
+    #
+    #   GATEWAY_REDIS_URL            Upstash rediss:// string; enables the
+    #                                distributed limiter and budget store
+    #   GATEWAY_OTLP_ENDPOINT        Grafana Cloud OTLP, with a /v1/traces suffix
+    #   OTEL_EXPORTER_OTLP_HEADERS   Authorization=Basic <base64 id:token>
+    #   GRAFANA_CLOUD_PROM_URL       remote-write URL; also starts Alloy
+    #   GRAFANA_CLOUD_PROM_USER      numeric metrics instance ID
+    #   GRAFANA_CLOUD_PROM_PASSWORD  access policy token

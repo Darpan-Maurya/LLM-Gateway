@@ -43,6 +43,11 @@ class ProviderAdapter(ABC):
     async def health(self, model: str) -> bool:
         """Perform a lightweight, model-specific provider readiness probe."""
 
+    async def close(self) -> None:
+        """Release optional provider resources during application shutdown."""
+
+        return None
+
 
 class ProviderRegistry:
     def __init__(self, adapters: list[ProviderAdapter]) -> None:
@@ -63,3 +68,9 @@ class ProviderRegistry:
     @property
     def names(self) -> list[str]:
         return list(self._adapters)
+
+    async def close(self) -> None:
+        """Close shared network clients once traffic and health checks have stopped."""
+
+        for adapter in self._adapters.values():
+            await adapter.close()

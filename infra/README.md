@@ -49,6 +49,23 @@ different limits, budgets, and routing tiers.
 The mock-provider service exposes GET /__control to inspect supported demo
 controls and POST /__control/reset to return to its deterministic default.
 
+## Phase-5 verification
+
+The `demo-setup` container automatically creates `demo-realtime` (6,000 RPM)
+and `demo-batch` (2,000 RPM), so a reviewer can run the mixed 5,000-request
+scenario without modifying policy files:
+
+~~~bash
+python scripts/load_test.py --demo-mix --requests 5000 --concurrency 20 \
+  --require-upstream-timing --min-success-rate 1.0 \
+  --prometheus-url http://127.0.0.1:9090 --verify-dashboard-metrics \
+  --report /tmp/llm-gateway-phase5.json
+~~~
+
+To demonstrate resilience under the same load, add
+`--simulate-openai-outage --expect-fallback`; the harness resets the mock
+provider even when the run fails.
+
 ## Production notes
 
 - infra/compose.yaml is a local integration environment, not an internet edge
@@ -69,3 +86,5 @@ controls and POST /__control/reset to return to its deterministic default.
 
 See observability-contract.md before changing metric names, labels, tracing
 attributes, dashboards, or alert rules.
+
+

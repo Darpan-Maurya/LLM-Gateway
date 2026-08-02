@@ -6,7 +6,7 @@ client migration friction low while allowing routing to any supported provider.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -20,7 +20,9 @@ class ChatMessage(BaseModel):
 
     @field_validator("content")
     @classmethod
-    def content_must_not_be_empty(cls, value: str | list[dict[str, Any]]) -> str | list[dict[str, Any]]:
+    def content_must_not_be_empty(
+        cls, value: str | list[dict[str, Any]]
+    ) -> str | list[dict[str, Any]]:
         if isinstance(value, str) and not value.strip():
             raise ValueError("message content must not be empty")
         return value
@@ -48,7 +50,7 @@ class Usage(BaseModel):
 class NormalizedCompletion(BaseModel):
     id: str = Field(default_factory=lambda: f"chatcmpl-{uuid4().hex}")
     object: str = "chat.completion"
-    created: int = Field(default_factory=lambda: int(datetime.now(timezone.utc).timestamp()))
+    created: int = Field(default_factory=lambda: int(datetime.now(UTC).timestamp()))
     model: str
     provider: str
     content: str

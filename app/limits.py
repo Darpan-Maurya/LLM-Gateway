@@ -40,14 +40,18 @@ class InMemoryTokenBucketLimiter:
         self.reserve_realtime_ratio = reserve_realtime_ratio
 
     @staticmethod
-    def _refill(tokens: float, last: float, capacity: float, per_second: float, now: float) -> float:
+    def _refill(
+        tokens: float, last: float, capacity: float, per_second: float, now: float
+    ) -> float:
         return min(capacity, tokens + max(0, now - last) * per_second)
 
     def _capacities(self, team: TeamPolicy) -> tuple[float, float]:
         # Batch traffic uses a smaller admission pool, preserving a share of
         # capacity for interactive calls when the gateway is under pressure.
         multiplier = 1.0 if team.priority == "realtime" else 1.0 - self.reserve_realtime_ratio
-        req_capacity = max(1.0, (team.rate_limit.requests_per_minute + team.rate_limit.burst_requests) * multiplier)
+        req_capacity = max(
+            1.0, (team.rate_limit.requests_per_minute + team.rate_limit.burst_requests) * multiplier
+        )
         token_capacity = max(1.0, team.rate_limit.tokens_per_minute * multiplier)
         return req_capacity, token_capacity
 
@@ -57,11 +61,17 @@ class InMemoryTokenBucketLimiter:
         req_rate = team.rate_limit.requests_per_minute / 60.0
         token_rate = team.rate_limit.tokens_per_minute / 60.0
         async with self._lock:
-            req_tokens, text_tokens, last = self._buckets.get(team.id, (req_capacity, token_capacity, now))
+            req_tokens, text_tokens, last = self._buckets.get(
+                team.id, (req_capacity, token_capacity, now)
+            )
             req_tokens = self._refill(req_tokens, last, req_capacity, req_rate, now)
             text_tokens = self._refill(text_tokens, last, token_capacity, token_rate, now)
             req_wait = max(0.0, (1 - req_tokens) / req_rate) if req_tokens < 1 else 0.0
-            token_wait = max(0.0, (token_cost - text_tokens) / token_rate) if text_tokens < token_cost else 0.0
+            token_wait = (
+                max(0.0, (token_cost - text_tokens) / token_rate)
+                if text_tokens < token_cost
+                else 0.0
+            )
             if req_wait or token_wait:
                 self._buckets[team.id] = (req_tokens, text_tokens, now)
                 return LimitDecision(
@@ -72,12 +82,18 @@ class InMemoryTokenBucketLimiter:
                     limit_type="requests" if req_wait >= token_wait else "tokens",
                 )
             self._buckets[team.id] = (req_tokens - 1, text_tokens - token_cost, now)
-            return LimitDecision(True, request_remaining=req_tokens - 1, token_remaining=text_tokens - token_cost)
+            return LimitDecision(
+                True, request_remaining=req_tokens - 1, token_remaining=text_tokens - token_cost
+            )
 
     async def status(self, team: TeamPolicy) -> dict[str, float | str]:
         req_capacity, token_capacity = self._capacities(team)
         values = self._buckets.get(team.id, (req_capacity, token_capacity, time.monotonic()))
-        return {"backend": "memory", "requests_remaining": round(values[0], 2), "tokens_remaining": round(values[1], 2)}
+        return {
+            "backend": "memory",
+            "requests_remaining": round(values[0], 2),
+            "tokens_remaining": round(values[1], 2),
+        }
 
     async def close(self) -> None:
         return None
@@ -113,7 +129,8 @@ if req_wait > 0 or token_wait > 0 then
   redis.call('HSET', KEYS[2], 'tokens', text_tokens, 'updated', now)
   redis.call('EXPIRE', KEYS[1], 180)
   redis.call('EXPIRE', KEYS[2], 180)
-  return {0, math.ceil(math.max(req_wait, token_wait)), req_tokens, text_tokens, req_wait >= token_wait and 1 or 2}
+  local limit_type = req_wait >= token_wait and 1 or 2
+  return {0, math.ceil(math.max(req_wait, token_wait)), req_tokens, text_tokens, limit_type}
 end
 req_tokens = req_tokens - 1
 text_tokens = text_tokens - token_cost
@@ -156,7 +173,11 @@ return {1, 0, req_tokens, text_tokens, 0}
     async def status(self, team: TeamPolicy) -> dict[str, float | str]:
         req = await self.client.hget(f"llmgw:limit:{team.id}:requests", "tokens")
         tok = await self.client.hget(f"llmgw:limit:{team.id}:tokens", "tokens")
-        return {"backend": "redis", "requests_remaining": float(req or 0), "tokens_remaining": float(tok or 0)}
+        return {
+            "backend": "redis",
+            "requests_remaining": float(req or 0),
+            "tokens_remaining": float(tok or 0),
+        }
 
     async def close(self) -> None:
         await self.client.aclose()

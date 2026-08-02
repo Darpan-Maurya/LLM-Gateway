@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     ollama_base_url: str = "http://localhost:9003"
     provider_timeout_seconds: float = Field(default=20.0, gt=0)
+    provider_max_connections: int = Field(default=512, ge=1, le=10_000)
+    provider_max_keepalive_connections: int = Field(default=256, ge=0, le=10_000)
+    upstream_concurrency: int = Field(default=256, ge=1, le=10_000)
     retry_attempts: int = Field(default=3, ge=1, le=5)
     retry_base_delay_seconds: float = Field(default=0.1, gt=0, le=5)
     circuit_failure_threshold: int = Field(default=3, ge=1)

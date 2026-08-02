@@ -29,7 +29,10 @@ class PriorityScheduler:
 
     async def start(self) -> None:
         if not self._tasks:
-            self._tasks = [asyncio.create_task(self._worker(), name=f"gateway-priority-{index}") for index in range(self._workers)]
+            self._tasks = [
+                asyncio.create_task(self._worker(), name=f"gateway-priority-{index}")
+                for index in range(self._workers)
+            ]
 
     async def stop(self) -> None:
         for task in self._tasks:

@@ -11,7 +11,6 @@ import httpx
 import pytest
 import pytest_asyncio
 
-
 PRODUCT_API_KEY = os.getenv("GATEWAY_TEST_PRODUCT_KEY", "demo-product-key")
 ADMIN_API_KEY = os.getenv("GATEWAY_TEST_ADMIN_KEY", "demo-admin-key")
 # The public API accepts policy tiers; the seeded product team permits `fast`.

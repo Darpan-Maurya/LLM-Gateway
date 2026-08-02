@@ -7,10 +7,9 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.priority import PriorityScheduler
-from tests.integration.test_governance import _create_team
 
+from tests.integration.test_governance import _create_team
 
 pytestmark = pytest.mark.integration
 

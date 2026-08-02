@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -46,6 +47,7 @@ class AdmittedRequest:
     actual_prompt_tokens: int = 0
     actual_completion_tokens: int = 0
     actual_cost_usd: float = 0.0
+    provider_latency_ms: float = 0.0
     settled: bool = False
 
 
@@ -225,9 +227,17 @@ class GatewayService:
 
         async def call(candidate: RouteCandidate) -> NormalizedCompletion:
             adapter = self.provider_registry.get(candidate.provider)
+
+            async def provider_operation() -> NormalizedCompletion:
+                started = time.perf_counter()
+                try:
+                    return await adapter.complete(prepared.request, candidate)
+                finally:
+                    admitted.provider_latency_ms += (time.perf_counter() - started) * 1_000
+
             return await self.scheduler.submit(
                 prepared.team.priority,
-                lambda: adapter.complete(prepared.request, candidate),
+                provider_operation,
             )
 
         try:
@@ -295,10 +305,15 @@ class GatewayService:
         ) -> tuple[str | None, AsyncIterator[str]]:
             adapter = self.provider_registry.get(candidate.provider)
             iterator = adapter.stream(prepared.request, candidate).__aiter__()
+            started = time.perf_counter()
             try:
                 first = await anext(iterator)
             except StopAsyncIteration:
                 first = None
+            finally:
+                # For streaming traffic this is time-to-first-token; later
+                # chunks are deliberately delivered transparently to clients.
+                admitted.provider_latency_ms += (time.perf_counter() - started) * 1_000
             return first, iterator
 
         try:
@@ -498,5 +513,6 @@ class GatewayService:
     async def close(self) -> None:
         await self.health_monitor.stop()
         await self.scheduler.stop()
+        await self.provider_registry.close()
         await self.limiter.close()
         await self.budgets.close()

@@ -9,7 +9,6 @@ import pytest
 
 from tests.conftest import assert_error_shape
 
-
 pytestmark = pytest.mark.integration
 
 
@@ -37,9 +36,13 @@ async def test_route_translation_and_enrichment_reach_primary_adapter(
     assert response.status_code == 200, response.text
     assert observed["candidate"].provider == "openai"
     assert observed["candidate"].model == "gpt-4o-mini"
-    system_messages = [message.content for message in observed["messages"] if message.role == "system"]
+    system_messages = [
+        message.content for message in observed["messages"] if message.role == "system"
+    ]
     assert any("Acme's product users" in str(content) for content in system_messages)
-    assert any("Do not expose confidential Acme data" in str(content) for content in system_messages)
+    assert any(
+        "Do not expose confidential Acme data" in str(content) for content in system_messages
+    )
 
 
 async def test_configurable_content_filter_blocks_before_provider_call(
@@ -51,7 +54,9 @@ async def test_configurable_content_filter_blocks_before_provider_call(
     await app.state.gateway.policy_store.replace_team(
         "product", {"enrichment": {"blocked_terms": ["restricted phrase"]}}
     )
-    completion_payload["messages"] = [{"role": "user", "content": "Please include a restricted phrase."}]
+    completion_payload["messages"] = [
+        {"role": "user", "content": "Please include a restricted phrase."}
+    ]
 
     response = await client.post(
         "/v1/chat/completions", headers=product_headers, json=completion_payload

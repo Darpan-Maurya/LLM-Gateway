@@ -6,9 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.providers.base import ProviderError
-
 
 pytestmark = [pytest.mark.integration, pytest.mark.resilience]
 

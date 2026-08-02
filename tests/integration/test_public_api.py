@@ -10,7 +10,6 @@ import pytest
 
 from tests.conftest import assert_error_shape
 
-
 pytestmark = pytest.mark.integration
 
 
@@ -72,6 +71,12 @@ async def test_non_streaming_completion_is_openai_shaped(
     for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
         assert isinstance(usage[field], int) and usage[field] >= 0
     assert usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"]
+    # These are deliberately response headers so the Phase-5 load probe can
+    # distinguish upstream work from gateway overhead without parsing logs.
+    assert response.headers["x-gateway-provider"] == "openai"
+    assert response.headers["x-gateway-fallback-used"] == "false"
+    assert float(response.headers["x-provider-latency-ms"]) >= 0
+    assert float(response.headers["x-gateway-overhead-ms"]) >= 0
 
 
 async def test_disallowed_model_does_not_reach_a_provider(
@@ -101,9 +106,7 @@ async def test_streaming_completion_uses_valid_sse_framing(
         assert response.headers["content-type"].startswith("text/event-stream")
         lines = [line async for line in response.aiter_lines() if line]
 
-    data_lines = [
-        line.removeprefix("data: ") for line in lines if line.startswith("data: ")
-    ]
+    data_lines = [line.removeprefix("data: ") for line in lines if line.startswith("data: ")]
     assert data_lines, lines
     assert data_lines[-1] == "[DONE]", lines
 
@@ -112,3 +115,33 @@ async def test_streaming_completion_uses_valid_sse_framing(
     assert {chunk["object"] for chunk in chunks} == {"chat.completion.chunk"}
     assert len({chunk["id"] for chunk in chunks}) == 1
     assert all(isinstance(chunk["choices"], list) for chunk in chunks)
+
+
+async def test_streaming_completion_preserves_every_provider_character(
+    client: httpx.AsyncClient,
+    product_headers: dict[str, str],
+    completion_payload: dict[str, Any],
+) -> None:
+    """The concatenated SSE deltas must equal the non-streaming provider result."""
+
+    prompt = "Preserve this exact punctuation: gateway / limits / fallback / observability."
+    payload = {**completion_payload, "messages": [{"role": "user", "content": prompt}]}
+    non_stream = await client.post("/v1/chat/completions", headers=product_headers, json=payload)
+    assert non_stream.status_code == 200, non_stream.text
+    expected = non_stream.json()["choices"][0]["message"]["content"]
+
+    async with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        headers=product_headers,
+        json={**payload, "stream": True},
+    ) as response:
+        assert response.status_code == 200, await response.aread()
+        frames = [line.removeprefix("data: ") async for line in response.aiter_lines() if line]
+
+    assert frames[-1] == "[DONE]"
+    chunks = [json.loads(frame) for frame in frames[:-1]]
+    content = "".join(
+        choice["delta"].get("content", "") for chunk in chunks for choice in chunk["choices"]
+    )
+    assert content == expected

@@ -50,4 +50,6 @@ def authenticate_team(policy: GatewayPolicy, authorization: str | None) -> TeamP
 def authenticate_admin(expected_key: str, authorization: str | None) -> None:
     token = bearer_token(authorization)
     if not compare_digest(expected_key, token):
-        raise GatewayException(403, "Admin access is required", "authorization_error", "admin_forbidden")
+        raise GatewayException(
+            403, "Admin access is required", "authorization_error", "admin_forbidden"
+        )

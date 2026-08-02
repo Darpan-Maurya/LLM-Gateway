@@ -8,9 +8,11 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from app.budgets import cost_for_usage
+from app.limits import estimate_request_tokens
+from app.schemas import ChatCompletionRequest
 
 from tests.conftest import TEST_MODEL, assert_error_shape
-
 
 pytestmark = pytest.mark.integration
 
@@ -22,6 +24,8 @@ async def _create_team(
     requests_per_minute: int = 60,
     tokens_per_minute: int = 10_000,
     budget_usd: float = 10.0,
+    allowed_models: list[str] | None = None,
+    priority: str = "realtime",
 ) -> tuple[str, str]:
     """Create an isolated team so policy tests never alter seeded demo data."""
 
@@ -34,7 +38,8 @@ async def _create_team(
             "team_id": team_id,
             "name": f"Integration Test {team_id}",
             "api_key": api_key,
-            "allowed_models": [TEST_MODEL],
+            "allowed_models": allowed_models or [TEST_MODEL],
+            "priority": priority,
             "rate_limit": {
                 "requests_per_minute": requests_per_minute,
                 "tokens_per_minute": tokens_per_minute,
@@ -60,9 +65,7 @@ async def test_admin_routes_reject_product_credentials(
 async def test_admin_can_create_inspect_and_hot_update_a_team(
     client: httpx.AsyncClient, admin_headers: dict[str, str]
 ) -> None:
-    team_id, _ = await _create_team(
-        client, admin_headers, requests_per_minute=1, budget_usd=3.0
-    )
+    team_id, _ = await _create_team(client, admin_headers, requests_per_minute=1, budget_usd=3.0)
 
     update = await client.patch(
         f"/admin/teams/{team_id}",
@@ -92,8 +95,11 @@ async def test_rate_limit_is_atomic_under_concurrent_requests(
     _, api_key = await _create_team(
         client,
         admin_headers,
-        requests_per_minute=2,
-        tokens_per_minute=10_000,
+        # A 100-request burst catches race conditions that a small handful of
+        # concurrent calls can hide. Keep tokens deliberately generous so this
+        # exercises the request bucket, rather than the token bucket.
+        requests_per_minute=25,
+        tokens_per_minute=200_000,
         budget_usd=10.0,
     )
     headers = {"Authorization": f"Bearer {api_key}"}
@@ -101,48 +107,77 @@ async def test_rate_limit_is_atomic_under_concurrent_requests(
     responses = await asyncio.gather(
         *[
             client.post("/v1/chat/completions", headers=headers, json=completion_payload)
-            for _ in range(5)
+            for _ in range(100)
         ]
     )
 
-    assert sum(response.status_code == 200 for response in responses) == 2
+    assert sum(response.status_code == 200 for response in responses) == 25
     limited = [response for response in responses if response.status_code == 429]
-    assert len(limited) == 3, [response.text for response in responses]
+    assert len(limited) == 75, [response.text for response in responses]
     for response in limited:
         assert float(response.headers["retry-after"]) > 0
         assert_error_shape(response.json(), code="rate_limit_exceeded")
 
 
-async def test_exhausted_budget_blocks_before_provider_execution(
+async def test_budget_cap_blocks_exactly_at_preflight_boundary_before_provider_execution(
+    app: Any,
     client: httpx.AsyncClient,
     admin_headers: dict[str, str],
     completion_payload: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, api_key = await _create_team(
+    # Reproduce the admission estimate with the same public request. New test
+    # teams have no enrichment, so this is the exact value checked before an
+    # upstream adapter can run.
+    request = ChatCompletionRequest.model_validate(completion_payload)
+    input_text = "\n".join(str(message.content) for message in request.messages)
+    prompt_tokens = max(1, (len(input_text) + 3) // 4)
+    total_tokens = estimate_request_tokens(input_text, request.max_tokens)
+    policy = await app.state.gateway.policy_store.get()
+    primary = policy.routes[TEST_MODEL].candidates[0]
+    price = policy.model_prices_usd_per_million_tokens[primary.model]
+    estimated_cost = cost_for_usage(price, prompt_tokens, total_tokens - prompt_tokens)
+    assert estimated_cost > 0
+
+    _, blocked_key = await _create_team(
         client,
         admin_headers,
         requests_per_minute=10,
-        # Deliberately below the cost of the deterministic mock completion,
-        # while still satisfying production policy validation (> 0).
-        budget_usd=0.000001,
+        tokens_per_minute=200_000,
+        budget_usd=estimated_cost / 2,
     )
-    headers = {"Authorization": f"Bearer {api_key}"}
-    first_response = await client.post(
-        "/v1/chat/completions",
-        headers=headers,
-        json=completion_payload,
-    )
-    # A gateway may reject from a preflight estimate, or account actual output
-    # cost after the first request. Both paths must produce a budget block.
-    response = (
-        first_response
-        if first_response.status_code == 402
-        else await client.post(
-            "/v1/chat/completions",
-            headers=headers,
-            json=completion_payload,
-        )
+    _, boundary_key = await _create_team(
+        client,
+        admin_headers,
+        requests_per_minute=10,
+        tokens_per_minute=200_000,
+        budget_usd=estimated_cost,
     )
 
-    assert response.status_code == 402, response.text
-    assert_error_shape(response.json(), code="budget_exceeded")
+    provider = app.state.gateway.provider_registry.get(primary.provider)
+    original_complete = provider.complete
+    calls = 0
+
+    async def track_complete(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return await original_complete(*args, **kwargs)
+
+    monkeypatch.setattr(provider, "complete", track_complete)
+    blocked = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {blocked_key}"},
+        json=completion_payload,
+    )
+    accepted = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": f"Bearer {boundary_key}"},
+        json=completion_payload,
+    )
+
+    assert blocked.status_code == 402, blocked.text
+    assert_error_shape(blocked.json(), code="budget_exceeded")
+    # Equal-to-cap is valid (the cap is inclusive); only the accepted request
+    # may reach the provider, proving the block occurs before side effects.
+    assert accepted.status_code == 200, accepted.text
+    assert calls == 1
