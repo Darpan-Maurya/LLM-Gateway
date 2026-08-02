@@ -126,9 +126,16 @@ Add it under **Environment**:
 | --- | --- |
 | `GATEWAY_REDIS_URL` | `rediss://default:<token>@<host>.upstash.io:6379` |
 
-Leave `GATEWAY_REDIS_REQUIRED` unset so a Redis outage degrades the demo rather
-than taking it offline.  The free tier allows 500k commands per month and each
+Also set `GATEWAY_REDIS_REQUIRED=true`.  Left unset, a Redis failure silently
+falls back to per-process counters ([app/limits.py](../app/limits.py)) and the
+demo keeps serving traffic while quietly no longer being distributed — the
+failure mode you least want to discover mid-demo.  Set to `true`, a Redis error
+surfaces as a `500` instead.
+
+The tradeoff is real: the free tier allows 500k commands per month, and each
 gateway request costs a handful, so a 5,000-request load run is roughly 20k.
+Exhaust that quota with `GATEWAY_REDIS_REQUIRED=true` and the gateway starts
+failing rather than degrading.
 
 ## 4. Dashboards with Grafana Cloud (optional)
 
@@ -149,11 +156,17 @@ collect, from your stack:
 - **Access Policies**: one policy with scopes `metrics:write`, `metrics:read`,
   `traces:write`, and a token generated from it
 
-Build the OTLP auth header:
+Build the OTLP auth header.  Note the `%20` — the OpenTelemetry spec requires
+URL-encoded header values, and a literal space makes the exporter reject the
+whole header and export traces **unauthenticated**, which fails silently:
 
 ~~~bash
-echo -n "<OTLP instance ID>:<token>" | base64 | tr -d '\n'
+printf 'Authorization=Basic%%20%s\n' \
+  "$(printf '%s' '<OTLP instance ID>:<token>' | base64 | tr -d '\n')"
 ~~~
+
+Base64's `=`, `+`, and `/` are all valid unencoded; the space is the only
+character that needs escaping.
 
 Add all five under **Environment**:
 
@@ -163,7 +176,7 @@ Add all five under **Environment**:
 | `GRAFANA_CLOUD_PROM_USER` | numeric metrics instance ID |
 | `GRAFANA_CLOUD_PROM_PASSWORD` | the access policy token |
 | `GATEWAY_OTLP_ENDPOINT` | `https://otlp-gateway-prod-<region>.grafana.net/otlp/v1/traces` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | `Authorization=Basic <base64 from above>` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | the full `Authorization=Basic%20...` string from above |
 
 Two details that are easy to get wrong:
 

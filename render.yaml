@@ -50,8 +50,12 @@ services:
     #
     #   GATEWAY_REDIS_URL            Upstash rediss:// string; enables the
     #                                distributed limiter and budget store
+    #   GATEWAY_REDIS_REQUIRED       true, to fail loudly instead of silently
+    #                                falling back to per-process counters
     #   GATEWAY_OTLP_ENDPOINT        Grafana Cloud OTLP, with a /v1/traces suffix
-    #   OTEL_EXPORTER_OTLP_HEADERS   Authorization=Basic <base64 id:token>
+    #   OTEL_EXPORTER_OTLP_HEADERS   Authorization=Basic%20<base64 id:token>
+    #                                (%20 is required; a literal space makes the
+    #                                exporter drop the header silently)
     #   GRAFANA_CLOUD_PROM_URL       remote-write URL; also starts Alloy
     #   GRAFANA_CLOUD_PROM_USER      numeric metrics instance ID
     #   GRAFANA_CLOUD_PROM_PASSWORD  access policy token
