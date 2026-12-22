@@ -407,7 +407,7 @@
           },
           "editorMode": "code",
           "expr": "gateway_team_budget_utilization_ratio{team_id=~\"$team\"}",
-          "legendFormat": "{{team_id}}",
+          "legendFormat": "{{team_id}} {{period}}",
           "range": true,
           "refId": "A"
         }
@@ -674,8 +674,10 @@
           "editorMode": "code",
           "expr": "sum by (team_id, provider, model) (increase(gateway_cost_usd_total{team_id=~\"$team\",provider=~\"$provider\"}[$__range]))",
           "legendFormat": "",
-          "range": true,
-          "refId": "A"
+          "range": false,
+          "refId": "A",
+          "instant": true,
+          "format": "table"
         }
       ],
       "fieldConfig": {
@@ -718,8 +720,16 @@
       },
       "transformations": [
         {
-          "id": "labelsToFields",
-          "options": {}
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "team_id": "team",
+              "Value": "cost"
+            }
+          }
         }
       ]
     },
@@ -744,10 +754,12 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "gateway_team_budget_limit_usd{team_id=~\"$team\"}",
+          "expr": "sum by (team_id, period) (gateway_team_budget_limit_usd{team_id=~\"$team\"})",
           "legendFormat": "",
-          "range": true,
-          "refId": "A"
+          "range": false,
+          "refId": "A",
+          "instant": true,
+          "format": "table"
         }
       ],
       "fieldConfig": {
@@ -790,8 +802,16 @@
       },
       "transformations": [
         {
-          "id": "labelsToFields",
-          "options": {}
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "team_id": "team",
+              "Value": "limit"
+            }
+          }
         }
       ]
     }

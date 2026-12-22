@@ -43,7 +43,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le, provider, model_served) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
           "legendFormat": "",
           "range": true,
           "refId": "A"
@@ -106,7 +106,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, provider, model_served) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
           "legendFormat": "",
           "range": true,
           "refId": "A"
@@ -177,7 +177,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le, provider, model_served) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(gateway_request_duration_seconds_bucket{provider=~\"$provider\",model_served=~\"$model\"}[$__rate_interval])))",
           "legendFormat": "",
           "range": true,
           "refId": "A"

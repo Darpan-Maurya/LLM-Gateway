@@ -319,7 +319,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(gateway_circuit_breaker_state{provider=~\"$provider\",model=~\"$model\"} == 1)",
+          "expr": "sum(gateway_circuit_breaker_state{provider=~\"$provider\",model=~\"$model\"} == bool 1)",
           "legendFormat": "",
           "range": true,
           "refId": "A"
@@ -848,8 +848,10 @@
           "editorMode": "code",
           "expr": "sum by (provider, model, status) (increase(gateway_provider_requests_total{provider=~\"$provider\",model=~\"$model\"}[$__range]))",
           "legendFormat": "",
-          "range": true,
-          "refId": "A"
+          "range": false,
+          "refId": "A",
+          "instant": true,
+          "format": "table"
         }
       ],
       "fieldConfig": {
@@ -892,8 +894,15 @@
       },
       "transformations": [
         {
-          "id": "labelsToFields",
-          "options": {}
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "attempts"
+            }
+          }
         }
       ]
     }
