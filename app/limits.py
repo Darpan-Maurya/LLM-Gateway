@@ -87,12 +87,21 @@ class InMemoryTokenBucketLimiter:
             )
 
     async def status(self, team: TeamPolicy) -> dict[str, float | str]:
+        now = time.monotonic()
         req_capacity, token_capacity = self._capacities(team)
-        values = self._buckets.get(team.id, (req_capacity, token_capacity, time.monotonic()))
+        req_tokens, text_tokens, last = self._buckets.get(
+            team.id, (req_capacity, token_capacity, now)
+        )
+        req_rate = team.rate_limit.requests_per_minute / 60.0
+        token_rate = team.rate_limit.tokens_per_minute / 60.0
         return {
             "backend": "memory",
-            "requests_remaining": round(values[0], 2),
-            "tokens_remaining": round(values[1], 2),
+            "requests_remaining": round(
+                self._refill(req_tokens, last, req_capacity, req_rate, now), 2
+            ),
+            "tokens_remaining": round(
+                self._refill(text_tokens, last, token_capacity, token_rate, now), 2
+            ),
         }
 
     async def close(self) -> None:
@@ -171,12 +180,35 @@ return {1, 0, req_tokens, text_tokens, 0}
         )
 
     async def status(self, team: TeamPolicy) -> dict[str, float | str]:
-        req = await self.client.hget(f"llmgw:limit:{team.id}:requests", "tokens")
-        tok = await self.client.hget(f"llmgw:limit:{team.id}:tokens", "tokens")
+        multiplier = 1.0 if team.priority == "realtime" else 1.0 - self.reserve_realtime_ratio
+        limit = team.rate_limit
+        now = time.time()
+
+        async def remaining(kind: str, capacity: float, per_minute: int) -> float:
+            # Mirrors read_bucket in the script. An absent key is a full bucket:
+            # idle buckets expire, they do not run dry.
+            tokens, updated = await self.client.hmget(
+                f"llmgw:limit:{team.id}:{kind}", "tokens", "updated"
+            )
+            capacity = max(1.0, capacity * multiplier)
+            if tokens is None or updated is None:
+                return capacity
+            refilled = float(tokens) + max(0.0, now - float(updated)) * per_minute / 60.0
+            return min(capacity, refilled)
+
         return {
             "backend": "redis",
-            "requests_remaining": float(req or 0),
-            "tokens_remaining": float(tok or 0),
+            "requests_remaining": round(
+                await remaining(
+                    "requests",
+                    limit.requests_per_minute + limit.burst_requests,
+                    limit.requests_per_minute,
+                ),
+                2,
+            ),
+            "tokens_remaining": round(
+                await remaining("tokens", limit.tokens_per_minute, limit.tokens_per_minute), 2
+            ),
         }
 
     async def close(self) -> None:
@@ -204,6 +236,15 @@ class ResilientLimiter:
             if self.redis_required:
                 raise
             return await self.fallback.check(team, token_cost)
+
+    @property
+    def store(self) -> str:
+        """Which store holds the counters right now, for health reporting."""
+        if not self.primary:
+            return "memory"
+        if not self.degraded:
+            return "redis"
+        return "unavailable" if self.redis_required else "memory_fallback"
 
     async def status(self, team: TeamPolicy) -> dict[str, float | str]:
         if self.primary and not self.degraded:

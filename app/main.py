@@ -7,17 +7,21 @@ import logging
 import shutil
 import tempfile
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+import anyio
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.security import HTTPBearer
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
+from starlette.types import Send
 
 from app.admin import AlertCreateInput, TeamCreateInput, TeamPatchInput, safe_team
 from app.alerts import AlertService
@@ -34,6 +38,7 @@ from app.providers.ollama import OllamaAdapter
 from app.providers.openai import OpenAIAdapter
 from app.providers.testing import DeterministicAdapter
 from app.resilience import CircuitRegistry, FallbackRouter, ProviderHealthMonitor
+from app.sandbox import SandboxManager
 from app.schemas import ChatCompletionRequest
 from app.services.gateway import AdmittedRequest, GatewayService
 from app.settings import Settings, get_settings
@@ -54,6 +59,11 @@ logger = logging.getLogger(__name__)
 # Resolved against this module rather than the working directory so the console
 # is found whether the package runs from the repository or from site-packages.
 LANDING_PAGE = Path(__file__).parent / "static" / "index.html"
+
+# Describes the key in the OpenAPI document, so /docs has a place to enter one.
+# Checking it stays with the handlers, which own the error format.
+TEAM_KEY = Depends(HTTPBearer(scheme_name="Team API key", auto_error=False))
+ADMIN_KEY = Depends(HTTPBearer(scheme_name="Admin API key", auto_error=False))
 
 
 def _registry(settings: Settings, testing: bool) -> ProviderRegistry:
@@ -100,6 +110,18 @@ def _sse(payload: dict[str, Any] | str) -> str:
     return f"data: {data}\n\n"
 
 
+class _ClosingStreamingResponse(StreamingResponse):
+    """Closes its generator when the reader leaves, in the task that was running it."""
+
+    async def stream_response(self, send: Send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            if isinstance(self.body_iterator, AsyncGenerator):
+                with anyio.CancelScope(shield=True):
+                    await self.body_iterator.aclose()
+
+
 def _stream_response(
     admitted: AdmittedRequest,
     gateway: GatewayService,
@@ -114,211 +136,218 @@ def _stream_response(
         stream_id = f"chatcmpl-{uuid4().hex}"
         created = int(time.time())
         output: list[str] = []
+        accounted = False
+
+        async def close_books(status_code: int, outcome: str) -> None:
+            """Settle the budget and record the request, whatever has been sent so far."""
+            candidate = admitted.served_candidate or prepared.route.candidates[0]
+            await gateway.record_stream_complete(admitted, "".join(output))
+            record_usage_and_cost(
+                team_id=prepared.team.id,
+                provider=candidate.provider,
+                model=candidate.model,
+                prompt_tokens=admitted.actual_prompt_tokens,
+                completion_tokens=admitted.actual_completion_tokens,
+                cost_usd=admitted.actual_cost_usd,
+            )
+            duration = time.perf_counter() - started_at
+            record_request(
+                team_id=prepared.team.id,
+                provider=candidate.provider,
+                model_requested=prepared.requested_model,
+                model_served=candidate.model,
+                status_code=status_code,
+                outcome=outcome,
+                priority=prepared.team.priority,
+                duration_seconds=duration,
+            )
+            facts = {
+                "gateway.provider": candidate.provider,
+                "gen_ai.system": candidate.provider,
+                "llm.response.model": candidate.model,
+                "gateway.fallback_used": admitted.fallback_used,
+                "gen_ai.usage.input_tokens": admitted.actual_prompt_tokens,
+                "gen_ai.usage.output_tokens": admitted.actual_completion_tokens,
+                "gateway.cost_usd": admitted.actual_cost_usd,
+                "gateway.latency_ms": round(duration * 1_000, 3),
+            }
+            set_span_attributes(**facts)
+            root_span.set_attributes({**facts, "http.response.status_code": status_code})
+
         # The HTTP handler returns before an SSE body is consumed. Reattach the
         # still-open request span so delivery remains part of the same trace.
-        with (
-            trace.use_span(root_span, end_on_exit=False),
-            trace_context(
-                **{
-                    "gateway.team_id": prepared.team.id,
-                    "llm.request.model": prepared.requested_model,
-                    "gateway.priority": prepared.team.priority,
-                }
-            ),
-            span_scope("gateway.response_delivery") as delivery_span,
-        ):
-            try:
+        try:
+            with (
+                trace.use_span(root_span, end_on_exit=False),
+                trace_context(
+                    **{
+                        "gateway.team_id": prepared.team.id,
+                        "llm.request.model": prepared.requested_model,
+                        "gateway.priority": prepared.team.priority,
+                    }
+                ),
+                span_scope("gateway.response_delivery") as delivery_span,
+            ):
                 stream = gateway.stream(admitted)
                 try:
-                    first_delta = await anext(stream)
-                except StopAsyncIteration:
-                    first_delta = None
-                candidate = admitted.served_candidate or prepared.route.candidates[0]
-                model = candidate.model
-                set_span_attributes(
-                    **{
-                        "gateway.provider": candidate.provider,
-                        "gen_ai.system": candidate.provider,
-                        "llm.response.model": candidate.model,
-                        "gateway.fallback_used": admitted.fallback_used,
-                    }
-                )
-                yield _sse(
-                    {
-                        "id": stream_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model,
-                        "choices": [
+                    try:
+                        first_delta = await anext(stream)
+                    except StopAsyncIteration:
+                        first_delta = None
+                    candidate = admitted.served_candidate or prepared.route.candidates[0]
+                    model = candidate.model
+                    set_span_attributes(
+                        **{
+                            "gateway.provider": candidate.provider,
+                            "gen_ai.system": candidate.provider,
+                            "llm.response.model": candidate.model,
+                            "gateway.fallback_used": admitted.fallback_used,
+                        }
+                    )
+                    yield _sse(
+                        {
+                            "id": stream_id,
+                            "object": "chat.completion.chunk",
+                            "created": created,
+                            "model": model,
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "delta": {"role": "assistant"},
+                                    "finish_reason": None,
+                                }
+                            ],
+                        }
+                    )
+                    if first_delta:
+                        output.append(first_delta)
+                        yield _sse(
                             {
-                                "index": 0,
-                                "delta": {"role": "assistant"},
-                                "finish_reason": None,
+                                "id": stream_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model,
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "delta": {"content": first_delta},
+                                        "finish_reason": None,
+                                    }
+                                ],
                             }
-                        ],
-                    }
-                )
-                if first_delta:
-                    output.append(first_delta)
+                        )
+                    async for delta in stream:
+                        output.append(delta)
+                        yield _sse(
+                            {
+                                "id": stream_id,
+                                "object": "chat.completion.chunk",
+                                "created": created,
+                                "model": model,
+                                "choices": [
+                                    {
+                                        "index": 0,
+                                        "delta": {"content": delta},
+                                        "finish_reason": None,
+                                    }
+                                ],
+                            }
+                        )
                     yield _sse(
                         {
                             "id": stream_id,
                             "object": "chat.completion.chunk",
                             "created": created,
                             "model": model,
-                            "choices": [
-                                {
-                                    "index": 0,
-                                    "delta": {"content": first_delta},
-                                    "finish_reason": None,
-                                }
-                            ],
+                            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
                         }
                     )
-                async for delta in stream:
-                    output.append(delta)
-                    yield _sse(
-                        {
-                            "id": stream_id,
-                            "object": "chat.completion.chunk",
-                            "created": created,
-                            "model": model,
-                            "choices": [
-                                {
-                                    "index": 0,
-                                    "delta": {"content": delta},
-                                    "finish_reason": None,
-                                }
-                            ],
-                        }
-                    )
-                yield _sse(
-                    {
-                        "id": stream_id,
-                        "object": "chat.completion.chunk",
-                        "created": created,
-                        "model": model,
-                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-                    }
-                )
-                with span_scope(
-                    "gateway.response_processing",
-                    **{
-                        "gateway.provider": candidate.provider,
-                        "gen_ai.system": candidate.provider,
-                        "llm.response.model": candidate.model,
-                        "gateway.fallback_used": admitted.fallback_used,
-                    },
-                ):
-                    await gateway.record_stream_complete(admitted, "".join(output))
-                    record_usage_and_cost(
-                        team_id=prepared.team.id,
-                        provider=candidate.provider,
-                        model=candidate.model,
-                        prompt_tokens=admitted.actual_prompt_tokens,
-                        completion_tokens=admitted.actual_completion_tokens,
-                        cost_usd=admitted.actual_cost_usd,
-                    )
+                    with span_scope("gateway.response_processing"):
+                        await close_books(200, "success")
+                    accounted = True
+                except ProviderError as exc:
+                    accounted = True
+                    candidate = admitted.served_candidate or prepared.route.candidates[0]
                     duration = time.perf_counter() - started_at
+                    logger.warning(
+                        "stream_provider_error",
+                        extra={"provider": exc.provider, "error_type": exc.error_type},
+                    )
                     record_request(
                         team_id=prepared.team.id,
                         provider=candidate.provider,
                         model_requested=prepared.requested_model,
                         model_served=candidate.model,
-                        status_code=200,
-                        outcome="success",
+                        status_code=503,
+                        outcome="provider_error",
                         priority=prepared.team.priority,
                         duration_seconds=duration,
+                        error_type=exc.error_type,
                     )
-                    set_span_attributes(
-                        **{
-                            "gen_ai.usage.input_tokens": admitted.actual_prompt_tokens,
-                            "gen_ai.usage.output_tokens": admitted.actual_completion_tokens,
-                            "gateway.cost_usd": admitted.actual_cost_usd,
-                            "gateway.latency_ms": round(duration * 1_000, 3),
-                        }
-                    )
-                    root_span.set_attribute("gateway.provider", candidate.provider)
-                    root_span.set_attribute("gen_ai.system", candidate.provider)
-                    root_span.set_attribute("llm.response.model", candidate.model)
-                    root_span.set_attribute("gateway.fallback_used", admitted.fallback_used)
-                    root_span.set_attribute(
-                        "gen_ai.usage.input_tokens", admitted.actual_prompt_tokens
-                    )
-                    root_span.set_attribute(
-                        "gen_ai.usage.output_tokens", admitted.actual_completion_tokens
-                    )
-                    root_span.set_attribute("gateway.cost_usd", admitted.actual_cost_usd)
+                    delivery_span.record_exception(exc)
+                    delivery_span.set_status(Status(StatusCode.ERROR, exc.error_type))
+                    root_span.record_exception(exc)
+                    root_span.set_status(Status(StatusCode.ERROR, exc.error_type))
                     root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
-            except ProviderError as exc:
-                candidate = admitted.served_candidate or prepared.route.candidates[0]
-                duration = time.perf_counter() - started_at
-                logger.warning(
-                    "stream_provider_error",
-                    extra={"provider": exc.provider, "error_type": exc.error_type},
-                )
-                record_request(
-                    team_id=prepared.team.id,
-                    provider=candidate.provider,
-                    model_requested=prepared.requested_model,
-                    model_served=candidate.model,
-                    status_code=503,
-                    outcome="provider_error",
-                    priority=prepared.team.priority,
-                    duration_seconds=duration,
-                    error_type=exc.error_type,
-                )
-                delivery_span.record_exception(exc)
-                delivery_span.set_status(Status(StatusCode.ERROR, exc.error_type))
-                root_span.record_exception(exc)
-                root_span.set_status(Status(StatusCode.ERROR, exc.error_type))
-                root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
-                yield _sse(
-                    {
-                        "error": {
-                            "message": "Upstream stream failed",
-                            "type": "provider_error",
-                            "code": "stream_failed",
+                    yield _sse(
+                        {
+                            "error": {
+                                "message": "Upstream stream failed",
+                                "type": "provider_error",
+                                "code": "stream_failed",
+                            }
                         }
-                    }
-                )
-            except Exception as exc:
-                candidate = admitted.served_candidate or prepared.route.candidates[0]
-                duration = time.perf_counter() - started_at
-                logger.exception("stream_delivery_error")
-                record_request(
-                    team_id=prepared.team.id,
-                    provider=candidate.provider,
-                    model_requested=prepared.requested_model,
-                    model_served=candidate.model,
-                    status_code=500,
-                    outcome="gateway_error",
-                    priority=prepared.team.priority,
-                    duration_seconds=duration,
-                    error_type="stream_delivery_error",
-                )
-                delivery_span.record_exception(exc)
-                delivery_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
-                root_span.record_exception(exc)
-                root_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
-                root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
-                yield _sse(
-                    {
-                        "error": {
-                            "message": "Gateway could not complete the stream",
-                            "type": "gateway_error",
-                            "code": "stream_delivery_failed",
+                    )
+                except Exception as exc:
+                    accounted = True
+                    candidate = admitted.served_candidate or prepared.route.candidates[0]
+                    duration = time.perf_counter() - started_at
+                    logger.exception("stream_delivery_error")
+                    record_request(
+                        team_id=prepared.team.id,
+                        provider=candidate.provider,
+                        model_requested=prepared.requested_model,
+                        model_served=candidate.model,
+                        status_code=500,
+                        outcome="gateway_error",
+                        priority=prepared.team.priority,
+                        duration_seconds=duration,
+                        error_type="stream_delivery_error",
+                    )
+                    delivery_span.record_exception(exc)
+                    delivery_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    root_span.record_exception(exc)
+                    root_span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+                    root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
+                    yield _sse(
+                        {
+                            "error": {
+                                "message": "Gateway could not complete the stream",
+                                "type": "gateway_error",
+                                "code": "stream_delivery_failed",
+                            }
                         }
-                    }
-                )
-            finally:
+                    )
+                finally:
+                    if not accounted:
+                        # The reader left. Stop the provider, then charge for what was
+                        # sent instead of keeping the worst case that was reserved.
+                        with anyio.CancelScope(shield=True):
+                            await stream.aclose()
+                            with span_scope("gateway.response_processing"):
+                                await close_books(499, "client_disconnected")
                 yield _sse("[DONE]")
-        root_span.end()
+        finally:
+            root_span.end()
 
     return generate()
 
 
-def create_app(settings: Settings | None = None, testing: bool = False) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    testing: bool = False,
+    providers: ProviderRegistry | None = None,
+) -> FastAPI:
     """Create an isolated application instance suitable for tests or deployment."""
     runtime_settings = settings or get_settings()
     test_dir: Path | None = None
@@ -328,7 +357,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
 
     policy_store = PolicyStore(runtime_settings.config_path)
     alert_service = AlertService(policy_store)
-    provider_registry = _registry(runtime_settings, testing)
+    provider_registry = providers or _registry(runtime_settings, testing)
     circuits = CircuitRegistry(runtime_settings)
     health_monitor = ProviderHealthMonitor(
         policy_store,
@@ -348,6 +377,9 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         circuits,
         on_budget_warning=alert_service.budget_warning,
     )
+    sandboxes = (
+        SandboxManager(create_app, runtime_settings) if runtime_settings.sandbox_enabled else None
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -358,9 +390,13 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         await health_monitor.start(
             enabled=not testing and not runtime_settings.disable_background_healthcheck
         )
+        if sandboxes:
+            sandboxes.start()
         try:
             yield
         finally:
+            if sandboxes:
+                await sandboxes.close()
             await gateway.close()
             if test_dir:
                 shutil.rmtree(test_dir, ignore_errors=True)
@@ -386,6 +422,27 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         return response
+
+    if runtime_settings.cors_origins:
+        # Keys travel in a header the calling page has to hold already, never in a
+        # cookie, so even "*" gives another site nothing it could not do itself.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=[
+                origin.strip() for origin in runtime_settings.cors_origins.split(",") if origin
+            ],
+            allow_methods=["*"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+            expose_headers=[
+                "Retry-After",
+                "X-Gateway-Fallback-Used",
+                "X-Gateway-Overhead-Ms",
+                "X-Gateway-Provider",
+                "X-Provider-Latency-Ms",
+                "X-Trace-ID",
+            ],
+            max_age=86_400,
+        )
 
     async def authenticated_team(request: Request) -> TeamPolicy:
         return await gateway.authenticate(request.headers.get("Authorization"))
@@ -434,11 +491,15 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
     @app.get("/health", tags=["operations"])
     async def health() -> dict[str, Any]:
         policy = await gateway.policy_store.get()
+        # Still a 200 when the store is gone: restarting this process would not
+        # bring Redis back, but whoever reads this should not be told all is well.
+        store = gateway.limiter.store
         return {
-            "status": "healthy",
+            "status": "healthy" if store in {"memory", "redis"} else "degraded",
             "service": "llm-gateway",
             "policy_version": policy.version,
             "providers_configured": gateway.provider_registry.names,
+            "state_store": store,
         }
 
     @app.get("/metrics", include_in_schema=False)
@@ -454,6 +515,8 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         against a reloading dev server; it is a single small file on the local
         filesystem.
         """
+        if runtime_settings.site_url:
+            return RedirectResponse(runtime_settings.site_url)
         try:
             page = LANDING_PAGE.read_text(encoding="utf-8")
         except OSError:
@@ -464,7 +527,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             )
         return Response(content=page, media_type="text/html; charset=utf-8")
 
-    @app.get("/v1/models", tags=["gateway"])
+    @app.get("/v1/models", tags=["gateway"], dependencies=[TEAM_KEY])
     async def models(request: Request) -> dict[str, Any]:
         team = await authenticated_team(request)
         return {
@@ -472,13 +535,13 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             "data": [{"id": model, "object": "model"} for model in team.allowed_models],
         }
 
-    @app.get("/admin/teams", tags=["admin"])
+    @app.get("/admin/teams", tags=["admin"], dependencies=[ADMIN_KEY])
     async def list_teams(request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         policy = await gateway.policy_store.get()
         return {"teams": [safe_team(team) for team in policy.teams]}
 
-    @app.post("/admin/teams", status_code=201, tags=["admin"])
+    @app.post("/admin/teams", status_code=201, tags=["admin"], dependencies=[ADMIN_KEY])
     async def create_team(request: Request, body: TeamCreateInput) -> dict[str, Any]:
         actor = await authenticated_admin(request)
         policy = await gateway.policy_store.get()
@@ -502,7 +565,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         )
         return {"team_id": team.id, "team": safe_team(team)}
 
-    @app.patch("/admin/teams/{team_id}", tags=["admin"])
+    @app.patch("/admin/teams/{team_id}", tags=["admin"], dependencies=[ADMIN_KEY])
     async def update_team(team_id: str, request: Request, body: TeamPatchInput) -> dict[str, Any]:
         actor = await authenticated_admin(request)
         existing = await team_or_404(team_id)
@@ -524,35 +587,35 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         await app.state.audit_log.record(actor, "team.updated", team_id, audit_changes)
         return {"team_id": team.id, "team": safe_team(team)}
 
-    @app.get("/admin/teams/{team_id}/status", tags=["admin"])
+    @app.get("/admin/teams/{team_id}/status", tags=["admin"], dependencies=[ADMIN_KEY])
     async def get_team_status(team_id: str, request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         return await team_status(await team_or_404(team_id))
 
-    @app.get("/admin/teams/{team_id}/limits", tags=["admin"])
+    @app.get("/admin/teams/{team_id}/limits", tags=["admin"], dependencies=[ADMIN_KEY])
     async def get_team_limits(team_id: str, request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         status = await team_status(await team_or_404(team_id))
         return {"team_id": team_id, "rate_limit": status["rate_limit"]}
 
-    @app.get("/admin/teams/{team_id}/spending", tags=["admin"])
+    @app.get("/admin/teams/{team_id}/spending", tags=["admin"], dependencies=[ADMIN_KEY])
     async def get_team_spending(team_id: str, request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         status = await team_status(await team_or_404(team_id))
         return {"team_id": team_id, "budget": status["budget"]}
 
-    @app.get("/admin/audit", tags=["admin"])
+    @app.get("/admin/audit", tags=["admin"], dependencies=[ADMIN_KEY])
     async def list_audit_events(request: Request, limit: int = 100) -> dict[str, Any]:
         await authenticated_admin(request)
         return {"events": await app.state.audit_log.list(max(1, min(limit, 1_000)))}
 
-    @app.get("/admin/alerts", tags=["admin"])
+    @app.get("/admin/alerts", tags=["admin"], dependencies=[ADMIN_KEY])
     async def list_alerts(request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         policy = await gateway.policy_store.get()
         return {"alerts": [alert.model_dump() for alert in policy.alerts]}
 
-    @app.post("/admin/alerts", status_code=201, tags=["admin"])
+    @app.post("/admin/alerts", status_code=201, tags=["admin"], dependencies=[ADMIN_KEY])
     async def create_alert(request: Request, body: AlertCreateInput) -> dict[str, Any]:
         actor = await authenticated_admin(request)
         alert_id = f"alert-{uuid4().hex[:12]}"
@@ -582,7 +645,9 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         )
         return {"alert": alert.model_dump()}
 
-    @app.delete("/admin/alerts/{alert_id}", status_code=204, tags=["admin"])
+    @app.delete(
+        "/admin/alerts/{alert_id}", status_code=204, tags=["admin"], dependencies=[ADMIN_KEY]
+    )
     async def delete_alert(alert_id: str, request: Request) -> Response:
         actor = await authenticated_admin(request)
         try:
@@ -594,23 +659,27 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         await app.state.audit_log.record(actor, "alert.deleted", alert_id, {})
         return Response(status_code=204)
 
-    @app.get("/admin/alerts/events", tags=["admin"])
+    @app.get("/admin/alerts/events", tags=["admin"], dependencies=[ADMIN_KEY])
     async def list_alert_events(request: Request, limit: int = 100) -> dict[str, Any]:
         await authenticated_admin(request)
         return {"events": await alert_service.events(max(1, min(limit, 1_000)))}
 
-    @app.get("/admin/providers", tags=["admin"])
+    @app.get("/admin/providers", tags=["admin"], dependencies=[ADMIN_KEY])
     async def list_providers(request: Request) -> dict[str, Any]:
         await authenticated_admin(request)
         return {"providers": await gateway.provider_summary()}
 
-    @app.post("/admin/providers/health-check", status_code=202, tags=["admin"])
+    @app.post(
+        "/admin/providers/health-check", status_code=202, tags=["admin"], dependencies=[ADMIN_KEY]
+    )
     async def trigger_provider_health_check(request: Request) -> dict[str, str]:
         await authenticated_admin(request)
         await gateway.check_provider_health()
         return {"status": "completed"}
 
-    @app.get("/admin/providers/{provider}/{model}/history", tags=["admin"])
+    @app.get(
+        "/admin/providers/{provider}/{model}/history", tags=["admin"], dependencies=[ADMIN_KEY]
+    )
     async def provider_health_history(
         provider: str, model: str, request: Request, limit: int = 100
     ) -> dict[str, Any]:
@@ -621,7 +690,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             "history": await gateway.provider_history(provider, model, max(1, min(limit, 500))),
         }
 
-    @app.post("/v1/chat/completions", tags=["gateway"])
+    @app.post("/v1/chat/completions", tags=["gateway"], dependencies=[TEAM_KEY])
     async def chat_completions(request: Request, body: ChatCompletionRequest) -> Response:
         started_at = time.perf_counter()
         team: TeamPolicy | None = None
@@ -676,7 +745,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
                         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
                         if trace_id := current_trace_id():
                             headers["X-Trace-ID"] = trace_id
-                        return StreamingResponse(
+                        return _ClosingStreamingResponse(
                             _stream_response(
                                 admitted,
                                 gateway,
@@ -782,6 +851,7 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
                 "budget_exceeded": "budget_exceeded",
                 "provider_unavailable": "provider_error",
                 "content_filtered": "content_filtered",
+                "state_store_unavailable": "gateway_error",
             }.get(exc.code, "request_error")
             record_request(
                 team_id=metric_team_id,
@@ -800,6 +870,9 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
             root_span.set_attribute("gateway.outcome", outcome)
             root_span.set_attribute("gateway.latency_ms", round(duration * 1_000, 3))
             root_span.set_attribute("http.response.status_code", exc.status_code)
+            context = root_span.get_span_context()
+            if context.is_valid:
+                exc.headers["X-Trace-ID"] = f"{context.trace_id:032x}"
             with (
                 trace.use_span(root_span, end_on_exit=False),
                 trace_context(
@@ -873,6 +946,10 @@ def create_app(settings: Settings | None = None, testing: bool = False) -> FastA
         finally:
             if not stream_owns_root:
                 root_span.end()
+
+    if sandboxes:
+        # Last, because it mounts everything below /sandbox.
+        sandboxes.install(app)
 
     return app
 

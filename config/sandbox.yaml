@@ -1,0 +1,61 @@
+# Policy of the public demo. Every visitor gets a private gateway that starts from
+# a copy of this file, so the limits are low enough to run into on purpose.
+#
+# The page on Vercel shows this policy and runs it in the browser while the server
+# is asleep. After changing anything here, run: python scripts/build_site_data.py
+version: 1
+teams:
+  - id: chat-app
+    name: Chat app
+    api_key: demo-realtime-key
+    allowed_models: [fast, balanced, premium]
+    priority: realtime
+    rate_limit:
+      requests_per_minute: 60
+      tokens_per_minute: 120000
+      burst_requests: 10
+    budget:
+      daily_usd: 0.10
+      monthly_usd: 1.00
+      warning_threshold: 0.80
+    enrichment:
+      system_prompt: "You are a helpful assistant for Acme's customers."
+      disclaimer: "Do not share confidential Acme data."
+      blocked_terms: [Project Falcon]
+  - id: reports
+    name: Nightly reports
+    api_key: demo-batch-key
+    allowed_models: [fast, balanced]
+    priority: batch
+    rate_limit:
+      requests_per_minute: 20
+      tokens_per_minute: 60000
+    budget:
+      daily_usd: 0.05
+      monthly_usd: 0.50
+      warning_threshold: 0.80
+routes:
+  fast:
+    tier: fast
+    candidates:
+      - {provider: openai, model: gpt-4o-mini}
+      - {provider: anthropic, model: claude-3-5-haiku-latest}
+      - {provider: ollama, model: llama3.2}
+  balanced:
+    tier: balanced
+    candidates:
+      - {provider: openai, model: gpt-4o}
+      - {provider: anthropic, model: claude-sonnet-4-20250514}
+      - {provider: ollama, model: llama3.2}
+  premium:
+    tier: premium
+    candidates:
+      - {provider: anthropic, model: claude-sonnet-4-20250514}
+      - {provider: openai, model: gpt-4o}
+model_prices_usd_per_million_tokens:
+  gpt-4o-mini: {input: 0.15, output: 0.60}
+  gpt-4o: {input: 2.50, output: 10.00}
+  claude-3-5-haiku-latest: {input: 0.80, output: 4.00}
+  claude-sonnet-4-20250514: {input: 3.00, output: 15.00}
+  llama3.2: {input: 0.00, output: 0.00}
+alerts: []

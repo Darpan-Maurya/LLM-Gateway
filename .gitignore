@@ -1,5 +1,5 @@
-.env.example
 .env
+.env.local
 .venv/
 __pycache__/
 *.py[cod]
@@ -11,6 +11,8 @@ htmlcov/
 *.egg-info/
 .DS_Store
 data/
+!/site/data/
+.vercel
 # Build artefacts, including the Grafana Cloud dashboards written by
 # scripts/grafana_cloud_dashboards.py.
 build/

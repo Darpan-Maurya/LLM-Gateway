@@ -42,3 +42,30 @@ async def test_redis_token_bucket_is_atomic_under_concurrency() -> None:
     finally:
         await limiter.close()
         await client.aclose()
+
+
+async def test_redis_status_reports_refilled_and_untouched_buckets() -> None:
+    assert REDIS_URL is not None
+    client = redis_async.from_url(REDIS_URL, decode_responses=True)
+    limiter = RedisTokenBucketLimiter(REDIS_URL)
+    team = TeamPolicy(
+        id="redis-status-test",
+        name="Redis Status Test",
+        api_key="redis-status-test-key",
+        allowed_models=["fast"],
+        priority="batch",
+        # Refills ten requests a second, so half a second is easy to see.
+        rate_limit=RateLimitPolicy(requests_per_minute=600, tokens_per_minute=60_000),
+        budget=BudgetPolicy(daily_usd=1, monthly_usd=1),
+    )
+    try:
+        await client.flushdb()
+        # Batch teams get 80%. A bucket nobody has used yet is full, not empty.
+        assert (await limiter.status(team))["requests_remaining"] == 480
+        await asyncio.gather(*(limiter.check(team, 100) for _ in range(480)))
+        drained = float((await limiter.status(team))["requests_remaining"])
+        await asyncio.sleep(0.5)
+        assert float((await limiter.status(team))["requests_remaining"]) >= drained + 4
+    finally:
+        await limiter.close()
+        await client.aclose()

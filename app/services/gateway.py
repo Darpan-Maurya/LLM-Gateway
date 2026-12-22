@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
+
+from opentelemetry import trace
+from redis.exceptions import RedisError
 
 from app.auth import authenticate_team
 from app.budgets import BudgetDecision, BudgetManager, BudgetReservation, cost_for_usage
@@ -27,6 +31,25 @@ from app.telemetry import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _state_store() -> Iterator[None]:
+    """Report a required Redis that is down as a 503, not as an unhandled 500.
+
+    Without ``redis_required`` the limiter and the budget manager fall back to
+    memory on their own, so this only sees errors an operator asked to be loud.
+    """
+    try:
+        yield
+    except RedisError as exc:
+        logger.error("state_store_unavailable", extra={"error": type(exc).__name__})
+        raise GatewayException(
+            503,
+            "The store that holds rate limits and budgets is unavailable",
+            "service_unavailable_error",
+            "state_store_unavailable",
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -163,7 +186,8 @@ class GatewayService:
                 "gateway.token_estimate": token_estimate,
             },
         ):
-            decision = await self.limiter.check(prepared.team, token_estimate)
+            with _state_store():
+                decision = await self.limiter.check(prepared.team, token_estimate)
             set_span_attributes(
                 **{
                     "gateway.rate_limit.allowed": decision.allowed,
@@ -198,9 +222,10 @@ class GatewayService:
                 "gateway.estimated_cost_usd": estimated_cost,
             },
         ):
-            budget_decision, reservation = await self.budgets.reserve(
-                prepared.team.id, prepared.team.budget, estimated_cost
-            )
+            with _state_store():
+                budget_decision, reservation = await self.budgets.reserve(
+                    prepared.team.id, prepared.team.budget, estimated_cost
+                )
             set_span_attributes(
                 **{
                     "gateway.budget.allowed": budget_decision.allowed,
@@ -227,18 +252,20 @@ class GatewayService:
 
         async def call(candidate: RouteCandidate) -> NormalizedCompletion:
             adapter = self.provider_registry.get(candidate.provider)
+            span = trace.get_current_span()
+            queued = time.perf_counter()
 
             async def provider_operation() -> NormalizedCompletion:
                 started = time.perf_counter()
+                # Recorded on leaving the queue, not at the end: it is what tells a
+                # call that is under way from one that is still waiting its turn.
+                span.set_attribute("gateway.queue_wait_ms", round((started - queued) * 1_000, 3))
                 try:
                     return await adapter.complete(prepared.request, candidate)
                 finally:
                     admitted.provider_latency_ms += (time.perf_counter() - started) * 1_000
 
-            return await self.scheduler.submit(
-                prepared.team.priority,
-                provider_operation,
-            )
+            return await self.scheduler.submit(prepared.team.priority, provider_operation)
 
         try:
             with span_scope(
@@ -297,13 +324,15 @@ class GatewayService:
             )
         return completion
 
-    async def stream(self, admitted: AdmittedRequest) -> AsyncIterator[str]:
+    async def stream(self, admitted: AdmittedRequest) -> AsyncGenerator[str]:
         prepared = admitted.prepared
 
         async def start_stream(
             candidate: RouteCandidate,
         ) -> tuple[str | None, AsyncIterator[str]]:
             adapter = self.provider_registry.get(candidate.provider)
+            # Streams are not queued: they would hold a slot for as long as they last.
+            set_span_attributes(**{"gateway.queue_wait_ms": 0.0})
             iterator = adapter.stream(prepared.request, candidate).__aiter__()
             started = time.perf_counter()
             try:
@@ -487,7 +516,8 @@ class GatewayService:
     async def _settle_reservation(self, admitted: AdmittedRequest, actual_cost: float) -> None:
         if admitted.settled:
             return
-        await self.budgets.settle(admitted.reservation, actual_cost)
+        with _state_store():
+            await self.budgets.settle(admitted.reservation, actual_cost)
         admitted.settled = True
 
     @staticmethod

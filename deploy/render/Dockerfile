@@ -25,6 +25,12 @@ ENV HOME=/home/gateway \
     PIP_NO_CACHE_DIR=1 \
     PORT=10000
 
+# The page on Vercel gives every visitor a private gateway in this container.
+# Baked in rather than set in the dashboard, so that a deploy is all it takes.
+ENV GATEWAY_SITE_URL=https://llm-gateway-live.vercel.app \
+    GATEWAY_SANDBOX_ENABLED=true \
+    GATEWAY_CORS_ORIGINS=*
+
 COPY --from=alloy /bin/alloy /usr/local/bin/alloy
 
 WORKDIR /home/gateway

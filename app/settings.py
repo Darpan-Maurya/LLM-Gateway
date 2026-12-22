@@ -40,6 +40,15 @@ class Settings(BaseSettings):
     disable_background_healthcheck: bool = False
     otlp_endpoint: str | None = None
     log_level: str = "INFO"
+    # The public demo. A page on another domain may call the API from these
+    # comma-separated origins, or from anywhere with "*".
+    cors_origins: str = ""
+    # Where `/` sends people when the demo's page is hosted somewhere else.
+    site_url: str | None = None
+    # A private gateway per visitor, see app/sandbox.py.
+    sandbox_enabled: bool = False
+    sandbox_max: int = Field(default=24, ge=1, le=500)
+    sandbox_idle_seconds: int = Field(default=600, ge=60)
 
 
 @lru_cache

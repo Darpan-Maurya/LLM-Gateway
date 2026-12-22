@@ -34,6 +34,12 @@ services:
       - key: GATEWAY_OLLAMA_BASE_URL
         value: http://127.0.0.1:9001
 
+      # Upstash deletes free databases that nobody uses. With "true" the public
+      # gateway then answers every chat request with an error; with "false" it
+      # goes on counting in memory, and /healthz says so.
+      - key: GATEWAY_REDIS_REQUIRED
+        value: "false"
+
       - key: OTEL_SERVICE_NAME
         value: llm-gateway
       - key: OTEL_EXPORTER_OTLP_PROTOCOL
@@ -50,8 +56,6 @@ services:
     #
     #   GATEWAY_REDIS_URL            Upstash rediss:// string; enables the
     #                                distributed limiter and budget store
-    #   GATEWAY_REDIS_REQUIRED       true, to fail loudly instead of silently
-    #                                falling back to per-process counters
     #   GATEWAY_OTLP_ENDPOINT        Grafana Cloud OTLP, with a /v1/traces suffix
     #   OTEL_EXPORTER_OTLP_HEADERS   Authorization=Basic%20<base64 id:token>
     #                                (%20 is required; a literal space makes the
