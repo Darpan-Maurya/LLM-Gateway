@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Gateway</title>
+<meta name="description" content="One gateway to OpenAI, Anthropic and Ollama, drawn as a live metro map. Send requests, go over the limits, take a provider down and watch the traffic find another route.">
+<meta name="theme-color" content="#ffffff">
+<meta property="og:type" content="website">
+<meta property="og:title" content="LLM Gateway">
+<meta property="og:description" content="One gateway to OpenAI, Anthropic and Ollama, drawn as a live metro map. Take a provider down and watch the traffic find another route.">
+<meta property="og:url" content="https://llm-gateway-live.vercel.app/">
+<meta property="og:image" content="https://llm-gateway-live.vercel.app/preview.png">
+<meta property="og:image:alt" content="A metro map: a yellow line runs through six stations to three provider lines across a river. The OpenAI line is cut off.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/sofia-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="skip" href="#map">Skip to the map</a>
+
+<header class="top">
+  <a class="name" href="#top"><svg viewBox="0 0 44 20" aria-hidden="true"><path d="M2 10h40" stroke="var(--line)" stroke-width="8" stroke-linecap="round"/><circle cx="22" cy="10" r="7" fill="#fff" stroke="var(--ink)" stroke-width="3.5"/></svg>LLM Gateway</a>
+  <nav aria-label="Page">
+    <a href="#ride">How it works</a>
+    <a href="#router">Recorded outage</a>
+    <a href="#terminus">Use it</a>
+    <a href="https://github.com/Darpan-Maurya/LLM-Gateway">GitHub</a>
+  </nav>
+  <details class="engine" id="engine" data-status="waking">
+    <summary><i></i><span id="engine-label">In your browser, server waking up</span></summary>
+    <div class="engine-more">
+      <p id="engine-text"></p>
+      <p>Nothing you break here affects anyone else.</p>
+    </div>
+  </details>
+</header>
+
+<main id="top">
+
+<section class="hero" aria-labelledby="title">
+  <div class="intro">
+    <h1 id="title">One gateway to OpenAI, Anthropic and Ollama</h1>
+    <div class="lede">
+      <p>Your apps send every request to one address. The gateway checks it, picks a provider, and takes another route when that provider fails.</p>
+      <p class="actions">
+        <button class="button" id="outage" type="button">Take OpenAI down</button>
+        <button class="button quiet" id="one" type="button">Send a request</button>
+      </p>
+    </div>
+  </div>
+
+  <div class="stage">
+  <div class="map" id="map" role="group" aria-label="Live map of the gateway" tabindex="-1">
+    <svg aria-hidden="true"></svg>
+    <noscript><p class="noscript">The map is drawn with JavaScript, which is switched off in this browser.</p></noscript>
+
+    <div class="origin" data-team="chat-app"><b>Chat app</b><span><i class="car"></i>realtime</span></div>
+    <div class="origin" data-team="reports"><b>Nightly reports</b><span><i class="car hollow"></i>batch</span></div>
+    <span class="returns">answers</span>
+
+    <ol class="stops">
+      <li class="stop" data-stop="key">
+        <div class="head"><a href="#key">API key</a><span class="ask">Who is asking?</span></div>
+        <span class="turned"><b>401</b><span data-count></span></span>
+        <button class="try" type="button" data-try="key">Try a wrong key</button>
+      </li>
+      <li class="stop" data-stop="policy">
+        <div class="head"><a href="#policy">Policy</a><span class="ask">Is it allowed?</span></div>
+        <span class="turned"><b>400</b><span data-count></span></span>
+        <button class="try" type="button" data-try="policy">Say a banned phrase</button>
+      </li>
+      <li class="stop" data-stop="limit">
+        <div class="head"><a href="#limit">Rate limit</a><span class="ask">Too many?</span>
+          <span class="gauges" data-gauge="requests"></span></div>
+        <span class="turned"><b>429</b><span data-count></span></span>
+        <button class="try" type="button" data-try="limit">Send 24 at once</button>
+      </li>
+      <li class="stop" data-stop="budget">
+        <div class="head"><a href="#budget">Budget</a><span class="ask">Affordable?</span>
+          <span class="gauges" data-gauge="budget"></span></div>
+        <span class="turned"><b>402</b><span data-count></span></span>
+        <button class="try" type="button" data-try="budget">Overspend the budget</button>
+      </li>
+      <li class="stop" data-stop="queue">
+        <div class="head"><a href="#queue">Queue</a><span class="ask">Whose turn?</span></div>
+        <button class="try" type="button" data-try="queue">Fill the queue</button>
+      </li>
+      <li class="stop" data-stop="router">
+        <div class="head"><a href="#router">Router</a><span class="ask">Which provider?</span></div>
+        <span class="turned"><b>503</b><span data-count></span></span>
+      </li>
+    </ol>
+
+    <fieldset class="provider" data-provider="openai">
+      <legend>OpenAI</legend>
+      <ul class="models"></ul>
+      <div class="segments">
+        <label><input type="radio" name="openai" value="up" checked><span>Up</span></label>
+        <label><input type="radio" name="openai" value="flaky"><span>Flaky</span></label>
+        <label><input type="radio" name="openai" value="down"><span>Down</span></label>
+      </div>
+    </fieldset>
+    <fieldset class="provider" data-provider="anthropic">
+      <legend>Anthropic</legend>
+      <ul class="models"></ul>
+      <div class="segments">
+        <label><input type="radio" name="anthropic" value="up" checked><span>Up</span></label>
+        <label><input type="radio" name="anthropic" value="flaky"><span>Flaky</span></label>
+        <label><input type="radio" name="anthropic" value="down"><span>Down</span></label>
+      </div>
+    </fieldset>
+    <fieldset class="provider" data-provider="ollama">
+      <legend>Ollama</legend>
+      <ul class="models"></ul>
+      <div class="segments">
+        <label><input type="radio" name="ollama" value="up" checked><span>Up</span></label>
+        <label><input type="radio" name="ollama" value="flaky"><span>Flaky</span></label>
+        <label><input type="radio" name="ollama" value="down"><span>Down</span></label>
+      </div>
+    </fieldset>
+  </div>
+
+  <p class="announcement" role="status" id="announcement">Every train is a request. It comes back in the colour of the provider that answered.</p>
+  </div>
+
+  <div class="desk">
+    <form class="send" id="send">
+      <h2>Send your own</h2>
+      <label class="field" for="text">Message</label>
+      <textarea id="text" rows="2" maxlength="300">Where is my order?</textarea>
+      <fieldset>
+        <legend class="field">From</legend>
+        <div class="segments wide">
+          <label><input type="radio" name="team" value="chat-app" checked><span>Chat app</span></label>
+          <label><input type="radio" name="team" value="reports"><span>Nightly reports</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend class="field">Model tier</legend>
+        <div class="segments wide">
+          <label><input type="radio" name="tier" value="fast" checked><span>Fast</span></label>
+          <label><input type="radio" name="tier" value="balanced"><span>Balanced</span></label>
+          <label><input type="radio" name="tier" value="premium"><span>Premium</span></label>
+        </div>
+      </fieldset>
+      <div class="go">
+        <button class="button">Send</button>
+        <label class="check"><input type="checkbox" id="traffic"> Keep other traffic running</label>
+      </div>
+      <output class="answer" id="answer" for="text"></output>
+    </form>
+
+    <section class="log" aria-labelledby="log-title">
+      <h2 id="log-title">What happened to each request</h2>
+      <table>
+        <thead><tr><th scope="col">From</th><th scope="col">Tier</th><th scope="col">Result</th><th scope="col">Answered by</th><th scope="col" class="number">Took</th><th scope="col" class="number">Cost</th><th scope="col" class="number">Time</th></tr></thead>
+        <tbody id="log"><tr class="empty"><td colspan="7">Requests appear here once they have been through. Open one to see its trace.</td></tr></tbody>
+      </table>
+    </section>
+  </div>
+</section>
+
+<div class="ride" id="ride">
+  <header class="tunnel entrance">
+    <h2>Ride along with one request</h2>
+    <p>From the first check to the answer. The ticket shows the numbers of a request from the map above.</p>
+  </header>
+
+  <div class="aboard">
+    <aside class="ticket" aria-label="The numbers of one request">
+      <div class="ticket-paper">
+        <p class="ticket-top"><b>The latest request</b><span id="ticket-id"></span></p>
+        <dl>
+          <div data-stamp="key"><dt>Team</dt><dd></dd></div>
+          <div data-stamp="policy"><dt>Messages</dt><dd></dd></div>
+          <div data-stamp="limit"><dt>Tokens held</dt><dd></dd></div>
+          <div data-stamp="budget"><dt>Money held</dt><dd></dd></div>
+          <div data-stamp="queue"><dt>Waited</dt><dd></dd></div>
+          <div data-stamp="router"><dt>Route</dt><dd></dd></div>
+          <div data-stamp="providers"><dt>Answered by</dt><dd></dd></div>
+          <div data-stamp="control"><dt>Charged</dt><dd></dd></div>
+        </dl>
+      </div>
+    </aside>
+    <i class="cab" aria-hidden="true"></i>
+  </div>
+
+  <section class="station" id="key" aria-labelledby="key-sign">
+    <h2 class="sign" id="key-sign">API key</h2>
+    <div class="board">
+      <h3>Each team has its own key</h3>
+      <p>The key decides everything that follows: which models the team may use, how many requests it may send, what it may spend, and whether it goes first when things are busy.</p>
+      <p>An admin can add a team or change a limit while the gateway is running. Every change goes into an audit log.</p>
+    </div>
+    <div class="poster">
+      <h4>The two teams on this map</h4>
+      <div class="scroller" tabindex="0" role="region" aria-label="The two teams on this map"><table class="facts" id="teams"></table></div>
+    </div>
+  </section>
+
+  <section class="station" id="policy" aria-labelledby="policy-sign">
+    <h2 class="sign" id="policy-sign">Policy</h2>
+    <div class="board">
+      <h3>House rules are added here, so no app can forget them</h3>
+      <p>The team’s instructions and its compliance note go in front of whatever the app sent. A banned phrase stops the request on the spot. No provider ever sees it, and it costs nothing.</p>
+    </div>
+    <div class="poster">
+      <h4><label for="policy-text">What the app sends</label></h4>
+      <input id="policy-text" maxlength="120" value="Where is my order?" autocomplete="off">
+      <p class="hint">Try it with <button class="link" type="button" id="banned">Project Falcon</button> in the sentence.</p>
+      <h4>What leaves the gateway</h4>
+      <ol class="messages" id="messages" aria-live="polite"></ol>
+    </div>
+  </section>
+
+  <section class="station" id="limit" aria-labelledby="limit-sign">
+    <h2 class="sign" id="limit-sign">Rate limit</h2>
+    <div class="board">
+      <h3>One bucket for requests, one for tokens</h3>
+      <p>Every request takes one from the first and its estimated tokens from the second. Both refill all the time. When one is empty, the caller gets a 429 that says how long to wait.</p>
+      <p>Batch teams only get 80% of theirs, which keeps overnight jobs from crowding out people at a screen. With Redis behind it, one script updates both buckets in a single step, so several gateways can share the same count.</p>
+    </div>
+    <div class="poster">
+      <h4>The buckets right now</h4>
+      <div class="buckets" id="buckets"></div>
+      <p class="actions"><button class="button" type="button" data-try="limit">Send 24 at once</button><span class="result" data-result="limit" role="status"></span></p>
+    </div>
+  </section>
+
+  <section class="station" id="budget" aria-labelledby="budget-sign">
+    <h2 class="sign" id="budget-sign">Budget</h2>
+    <div class="board">
+      <h3>The worst case is held before a call leaves</h3>
+      <p>Ten expensive calls at the same moment can each look affordable. So the gateway first holds the most a call could cost, and gives back the rest when the answer arrives. A rush cannot push a team over its cap.</p>
+    </div>
+    <figure class="poster">
+      <figcaption><h4>Ten premium calls at once against a budget of $0.10 a day</h4></figcaption>
+      <div id="budget-chart"></div>
+    </figure>
+  </section>
+
+  <section class="station" id="queue" aria-labelledby="queue-sign">
+    <h2 class="sign" id="queue-sign">Queue</h2>
+    <div class="board">
+      <h3>People go before batch jobs</h3>
+      <p>Only a few calls run at once. When every slot is taken, a request from a realtime team goes ahead of batch work that was there first.</p>
+    </div>
+    <figure class="poster">
+      <figcaption><h4>Ten batch calls, then three from people</h4></figcaption>
+      <div id="queue-chart"></div>
+    </figure>
+  </section>
+
+  <section class="station" id="router" aria-labelledby="router-sign">
+    <h2 class="sign" id="router-sign">Router</h2>
+    <div class="board">
+      <h3>A failing provider is retried, then cut off, then tested</h3>
+      <p>A failed call is tried up to three times, with a short pause that doubles. Three failures within 30 seconds cut the model off, and requests go straight to the next provider. After a cooldown, a single request tests the line. If it gets through, the line reopens.</p>
+      <p>The cooldown is 20 seconds. On the map above it is 8, so you can watch it.</p>
+    </div>
+    <figure class="poster wide">
+      <figcaption>
+        <h4>A recorded outage: 640 requests, none failed, two had to wait</h4>
+        <p>One request every tenth of a second. OpenAI went down after 12 seconds and came back at 32.</p>
+      </figcaption>
+      <div id="outage-chart"></div>
+      <details class="table-view"><summary>The same as a table</summary><div class="scroller" tabindex="0" role="region" aria-label="The recorded outage as a table" id="outage-table"></div></details>
+    </figure>
+  </section>
+
+  <section class="station" id="providers" aria-labelledby="providers-sign">
+    <h2 class="sign" id="providers-sign">Providers</h2>
+    <div class="board">
+      <h3>One format in, three formats out</h3>
+      <p>Apps always speak the OpenAI format. An adapter for each provider rewrites the request, so switching providers changes nothing in the app.</p>
+    </div>
+    <div class="poster wide">
+      <h4>The same request, as each provider receives it</h4>
+      <div class="payloads" id="payloads"></div>
+    </div>
+  </section>
+
+  <section class="station" id="control" aria-labelledby="control-sign">
+    <h2 class="sign" id="control-sign">Control room</h2>
+    <div class="board">
+      <h3>Every request can be explained afterwards</h3>
+      <p>Each one leaves a trace with every check, retry and detour, and metrics per team, provider and model. Prompts, answers and keys are never recorded.</p>
+    </div>
+    <div class="poster">
+      <h4>The trace of your last request</h4>
+      <div id="trace"></div>
+    </div>
+    <div class="poster wide">
+      <h4 id="dashboards-title">Grafana during an 80-second outage of OpenAI</h4>
+      <div class="tabs" role="tablist" aria-labelledby="dashboards-title">
+        <button role="tab" type="button" id="tab-performance" aria-controls="dashboard" aria-selected="true">Performance</button>
+        <button role="tab" type="button" id="tab-operations" aria-controls="dashboard" aria-selected="false" tabindex="-1">Operations</button>
+        <button role="tab" type="button" id="tab-business" aria-controls="dashboard" aria-selected="false" tabindex="-1">Business</button>
+      </div>
+      <figure id="dashboard" role="tabpanel" aria-labelledby="tab-performance">
+        <a href="img/grafana-performance.webp"><img src="img/grafana-performance.webp" width="1800" height="922" loading="lazy" alt=""></a>
+        <figcaption></figcaption>
+      </figure>
+    </div>
+    <div class="poster wide">
+      <h4>What wakes somebody up</h4>
+      <div class="scroller" tabindex="0" role="region" aria-label="Alert rules">
+      <table class="facts alerts">
+        <thead><tr><th scope="col">Alert</th><th scope="col">When</th><th scope="col">For</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Gateway unavailable</th><td>it cannot be reached</td><td>2 min</td></tr>
+          <tr><th scope="row">Circuit breaker open</th><td>a model is cut off</td><td>1 min</td></tr>
+          <tr><th scope="row">High error rate</th><td>more than 5% of calls to a provider fail</td><td>5 min</td></tr>
+          <tr><th scope="row">Slow provider</th><td>one call in a hundred takes over 3 seconds</td><td>10 min</td></tr>
+          <tr><th scope="row">Many detours</th><td>more than one request in two seconds is rerouted</td><td>5 min</td></tr>
+          <tr><th scope="row">Budget nearly spent</th><td>a team has used 80% of it</td><td>10 min</td></tr>
+          <tr><th scope="row">Budget spent</th><td>nothing is left</td><td>2 min</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="station last" id="terminus" aria-labelledby="terminus-sign">
+    <h2 class="sign" id="terminus-sign">Terminus</h2>
+    <div class="board">
+      <h3>Use it from your own code</h3>
+      <p>Anything that can talk to OpenAI can talk to the gateway. Change the address, use your team’s key, and ask for a tier instead of a model.</p>
+      <p class="links">
+        <a class="button" href="https://github.com/Darpan-Maurya/LLM-Gateway">Code on GitHub</a>
+        <a class="button quiet" id="docs" href="https://llm-gateway-se2e.onrender.com/docs">API reference</a>
+      </p>
+    </div>
+    <div class="poster">
+      <h4>In an app</h4>
+<pre class="code" tabindex="0"><code>from openai import OpenAI
+
+client = OpenAI(
+<mark>    base_url="https://llm-gateway-se2e.onrender.com/v1",</mark>
+    api_key="your-team-key",
+)
+client.chat.completions.create(
+    model="fast",
+    messages=[{"role": "user", "content": "Hello"}],
+)</code></pre>
+    </div>
+    <div class="poster wide">
+      <h4>From your terminal, onto the map above</h4>
+      <p id="curl-text">When the server is awake, this page has a private gateway for you. Requests you send to it from anywhere show up as trains.</p>
+<pre class="code" tabindex="0"><code id="curl"></code></pre>
+      <p class="actions"><button class="button quiet" type="button" id="copy" disabled>Copy the command</button><span class="result" id="copied" role="status"></span></p>
+    </div>
+    <div class="poster wide">
+      <h4>Measured on a laptop</h4>
+      <p>The project’s own load test: 5,000 requests from two teams against stand-in providers, with Redis, metrics and tracing switched on. One gateway process on an Apple M5.</p>
+      <div class="scroller" tabindex="0" role="region" aria-label="Load test results">
+      <table class="facts numbers">
+        <thead><tr><th scope="col">Requests at the same time</th><th scope="col" class="number">1</th><th scope="col" class="number">4</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Added by the gateway, median</th><td class="number">1.3 ms</td><td class="number">4.2 ms</td></tr>
+          <tr><th scope="row">Added by the gateway, slowest 1%</th><td class="number">4.1 ms</td><td class="number">7.7 ms</td></tr>
+          <tr><th scope="row">Requests per second</th><td class="number">211</td><td class="number">312</td></tr>
+          <tr><th scope="row">Failed</th><td class="number">0</td><td class="number">0</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+    <div class="poster wide">
+      <h4>What is real on this page</h4>
+      <p>The providers are stand-ins. They answer after about a second, no model is called and nothing is spent. Everything else is the gateway: its own code when the server is awake, and a JavaScript version of the same rules while it is not. A test suite plays the same traffic through both and fails if they ever disagree.</p>
+      <p>The outage, the dashboards and the load test were recorded on the full stack, which starts with one command:</p>
+<pre class="code" tabindex="0"><code>docker compose --env-file infra/demo.env -f infra/compose.yaml up --build</code></pre>
+    </div>
+  </section>
+</div>
+
+</main>
+</body>
+</html>

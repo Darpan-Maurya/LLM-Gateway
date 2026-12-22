@@ -1,0 +1,135 @@
+{
+ "teams": [
+  {
+   "id": "chat-app",
+   "name": "Chat app",
+   "api_key": "demo-realtime-key",
+   "allowed_models": [
+    "fast",
+    "balanced",
+    "premium"
+   ],
+   "priority": "realtime",
+   "rate_limit": {
+    "requests_per_minute": 60,
+    "tokens_per_minute": 120000,
+    "burst_requests": 10
+   },
+   "budget": {
+    "daily_usd": 0.1,
+    "monthly_usd": 1.0,
+    "warning_threshold": 0.8
+   },
+   "enrichment": {
+    "system_prompt": "You are a helpful assistant for Acme's customers.",
+    "disclaimer": "Do not share confidential Acme data.",
+    "blocked_terms": [
+     "Project Falcon"
+    ]
+   }
+  },
+  {
+   "id": "reports",
+   "name": "Nightly reports",
+   "api_key": "demo-batch-key",
+   "allowed_models": [
+    "fast",
+    "balanced"
+   ],
+   "priority": "batch",
+   "rate_limit": {
+    "requests_per_minute": 20,
+    "tokens_per_minute": 60000,
+    "burst_requests": 0
+   },
+   "budget": {
+    "daily_usd": 0.05,
+    "monthly_usd": 0.5,
+    "warning_threshold": 0.8
+   },
+   "enrichment": {
+    "system_prompt": null,
+    "disclaimer": null,
+    "blocked_terms": []
+   }
+  }
+ ],
+ "routes": {
+  "fast": [
+   {
+    "provider": "openai",
+    "model": "gpt-4o-mini"
+   },
+   {
+    "provider": "anthropic",
+    "model": "claude-3-5-haiku-latest"
+   },
+   {
+    "provider": "ollama",
+    "model": "llama3.2"
+   }
+  ],
+  "balanced": [
+   {
+    "provider": "openai",
+    "model": "gpt-4o"
+   },
+   {
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-20250514"
+   },
+   {
+    "provider": "ollama",
+    "model": "llama3.2"
+   }
+  ],
+  "premium": [
+   {
+    "provider": "anthropic",
+    "model": "claude-sonnet-4-20250514"
+   },
+   {
+    "provider": "openai",
+    "model": "gpt-4o"
+   }
+  ]
+ },
+ "prices": {
+  "gpt-4o-mini": {
+   "input": 0.15,
+   "output": 0.6
+  },
+  "gpt-4o": {
+   "input": 2.5,
+   "output": 10.0
+  },
+  "claude-3-5-haiku-latest": {
+   "input": 0.8,
+   "output": 4.0
+  },
+  "claude-sonnet-4-20250514": {
+   "input": 3.0,
+   "output": 15.0
+  },
+  "llama3.2": {
+   "input": 0.0,
+   "output": 0.0
+  }
+ },
+ "runtime": {
+  "upstream_concurrency": 4,
+  "retry_attempts": 3,
+  "retry_base_delay_seconds": 0.1,
+  "circuit_failure_threshold": 3,
+  "circuit_window_seconds": 30,
+  "circuit_cooldown_seconds": 8,
+  "health_check_interval_seconds": 30,
+  "health_failure_threshold": 5
+ },
+ "answer_seconds": {
+  "openai": 1.1,
+  "anthropic": 1.4,
+  "ollama": 0.8
+ },
+ "failure_seconds": 0.5
+}

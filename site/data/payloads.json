@@ -1,0 +1,87 @@
+{
+ "request": {
+  "model": "fast",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Where is my order?"
+   }
+  ],
+  "temperature": 0.3
+ },
+ "providers": [
+  {
+   "provider": "openai",
+   "path": "/v1/chat/completions",
+   "headers": {
+    "Authorization": "Bearer sk-…"
+   },
+   "body": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant for Acme's customers."
+     },
+     {
+      "role": "system",
+      "content": "Compliance instruction: Do not share confidential Acme data."
+     },
+     {
+      "role": "user",
+      "content": "Where is my order?"
+     }
+    ],
+    "stream": false,
+    "temperature": 0.3,
+    "model": "gpt-4o-mini"
+   }
+  },
+  {
+   "provider": "anthropic",
+   "path": "/v1/messages",
+   "headers": {
+    "anthropic-version": "2023-06-01",
+    "x-api-key": "sk-ant-…"
+   },
+   "body": {
+    "model": "claude-3-5-haiku-latest",
+    "messages": [
+     {
+      "role": "user",
+      "content": "Where is my order?"
+     }
+    ],
+    "max_tokens": 1024,
+    "stream": false,
+    "system": "You are a helpful assistant for Acme's customers.\n\nCompliance instruction: Do not share confidential Acme data.",
+    "temperature": 0.3
+   }
+  },
+  {
+   "provider": "ollama",
+   "path": "/api/chat",
+   "headers": {},
+   "body": {
+    "model": "llama3.2",
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are a helpful assistant for Acme's customers."
+     },
+     {
+      "role": "system",
+      "content": "Compliance instruction: Do not share confidential Acme data."
+     },
+     {
+      "role": "user",
+      "content": "Where is my order?"
+     }
+    ],
+    "stream": false,
+    "options": {
+     "temperature": 0.3
+    }
+   }
+  }
+ ]
+}

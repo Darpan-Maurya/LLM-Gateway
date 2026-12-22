@@ -1,0 +1,90 @@
+[
+  {
+    "name": "normal service",
+    "steps": [
+      { "at": 0, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "Where is my order?" } },
+      { "at": 1, "send": { "key": "demo-batch-key", "tier": "balanced", "text": "Summarise the week – ünïcode 🚂🚂🚂🚂 included" } },
+      { "at": 2, "send": { "key": "demo-realtime-key", "tier": "premium", "text": "Draft a reply" } }
+    ]
+  },
+  {
+    "name": "an outage is noticed, routed around, tested and over",
+    "steps": [
+      { "at": 0, "switch": ["openai", "down"] },
+      { "at": 0.5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "first" } },
+      { "at": 0.9, "send": { "key": "demo-batch-key", "tier": "fast", "text": "arrives between two retries" } },
+      { "at": 3, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "circuit is open" } },
+      { "at": 10.5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "test request fails" }, "times": 3 },
+      { "at": 12, "switch": ["openai", "up"] },
+      { "at": 13, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "still cut off" } },
+      { "at": 19.5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "test request succeeds" }, "times": 2 },
+      { "at": 21.5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "back to normal" } }
+    ]
+  },
+  {
+    "name": "a health check finds the outage before a request does",
+    "steps": [
+      { "at": 5, "switch": ["openai", "down"] },
+      { "at": 31, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "never tries OpenAI" } },
+      { "at": 40, "switch": ["openai", "up"] },
+      { "at": 50, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "not noticed yet" } },
+      { "at": 61, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "healthy again" } }
+    ]
+  },
+  {
+    "name": "a flaky provider is retried until its circuit opens",
+    "steps": [
+      { "at": 0, "switch": ["openai", "flaky"] },
+      { "at": 1, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "one" } },
+      { "at": 3, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "two" } },
+      { "at": 5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "three" } },
+      { "at": 7, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "four" } }
+    ]
+  },
+  {
+    "name": "failures from more than half a minute ago are forgotten",
+    "steps": [
+      { "at": 0, "switch": ["openai", "flaky"] },
+      { "at": 1, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "one" } },
+      { "at": 3, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "two" } },
+      { "at": 35, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "three" } }
+    ]
+  },
+  {
+    "name": "every provider is down",
+    "steps": [
+      { "at": 0, "switch": ["openai", "down"] },
+      { "at": 0, "switch": ["anthropic", "down"] },
+      { "at": 0, "switch": ["ollama", "down"] },
+      { "at": 1, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "nobody home" } },
+      { "at": 5, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "all circuits open" } },
+      { "at": 6, "send": { "key": "demo-realtime-key", "tier": "premium", "text": "other models, other circuits" } }
+    ]
+  },
+  {
+    "name": "a burst runs into the limit and realtime overtakes it",
+    "steps": [
+      { "at": 0, "send": { "key": "demo-batch-key", "tier": "fast", "text": "report" }, "times": 24 },
+      { "at": 0.1, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "chat" }, "times": 3 },
+      { "at": 4.4, "send": { "key": "demo-batch-key", "tier": "fast", "text": "a refill later" }, "times": 3 },
+      { "at": 30, "send": { "key": "demo-batch-key", "tier": "fast", "text": "much later" }, "times": 12 }
+    ]
+  },
+  {
+    "name": "budgets are reserved before money is spent",
+    "steps": [
+      { "at": 0, "send": { "key": "demo-realtime-key", "tier": "premium", "text": "expensive" }, "times": 10 },
+      { "at": 5, "send": { "key": "demo-realtime-key", "tier": "premium", "text": "settled, so there is room" }, "times": 7 },
+      { "at": 10, "send": { "key": "demo-batch-key", "tier": "balanced", "text": "another team, another budget" }, "times": 6 }
+    ]
+  },
+  {
+    "name": "refused before anything else happens",
+    "steps": [
+      { "at": 0, "send": { "key": "guess", "tier": "fast", "text": "wrong key" } },
+      { "at": 1, "send": { "key": "demo-batch-key", "tier": "premium", "text": "tier not allowed" } },
+      { "at": 2, "send": { "key": "demo-realtime-key", "tier": "fast", "text": "Tell me about PROJECT FALCON" } },
+      { "at": 3, "send": { "key": "demo-batch-key", "tier": "fast", "text": "Project Falcon is fine for this team" } }
+    ]
+  }
+]
