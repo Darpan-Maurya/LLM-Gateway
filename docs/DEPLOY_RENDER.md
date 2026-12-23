@@ -266,13 +266,14 @@ The query URL ends `/api/prom` — not `/push`.
 ## 6. The page on Vercel
 
 [site/](../site/) is static: HTML, CSS and JavaScript modules, without a build
-step.  Sign up at [vercel.com](https://vercel.com) with GitHub — no card — and
-deploy the folder:
+step.  Sign up at [vercel.com](https://vercel.com) with GitHub — no card — import
+the repository, and set **Root Directory** to `site`.  Every push to `main` then
+updates the page, just as it updates the service on Render.
 
-~~~bash
-cd site
-npx vercel --prod
-~~~
+**Do not skip the root directory.**  Without it Vercel publishes the top folder of
+the repository, where there is no page, and every address answers `404`.
+`npx vercel --prod` inside `site/` ends there too: it works the first time, but it
+also connects the repository, and the next push replaces the page.
 
 The page and the server have to know each other's address.  With your own
 hostnames, change them in four places:
