@@ -340,12 +340,13 @@
 
 client = OpenAI(
 <mark>    base_url="https://llm-gateway-se2e.onrender.com/v1",</mark>
-    api_key="your-team-key",
+    api_key="demo-product-key",
 )
-client.chat.completions.create(
+answer = client.chat.completions.create(
     model="fast",
     messages=[{"role": "user", "content": "Hello"}],
-)</code></pre>
+)
+print(answer.choices[0].message.content)</code></pre>
     </div>
     <div class="poster wide">
       <h4>From your terminal, onto the map above</h4>
