@@ -264,7 +264,7 @@ function log(record, facts) {
   } else cell("–");
   cell(duration(facts.ms), "number");
   cell(facts.cost ? dollars(facts.cost) : "–", "number");
-  cell(new Date(record.started_at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }), "number");
+  cell(new Date(record.started_at_ms).toLocaleTimeString([], { hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }), "number");
 
   row.addEventListener("click", () => {
     const shown = open.getAttribute("aria-expanded") === "true";

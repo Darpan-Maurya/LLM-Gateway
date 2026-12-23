@@ -80,10 +80,9 @@ SETTLE_SECONDS = 0.03
 
 def reply_text(model: str, messages: int, prompt: str) -> str:
     """What a stand-in answers: honest about being one, and proof of what arrived."""
-    return (
-        f"Stand-in for {model}: no model was called. "
-        f"It received {messages} messages, the last one from you: “{prompt[:200]}”"
-    )
+    several = f"{messages} messages, the last one from you"
+    received = "one message, from you" if messages == 1 else several
+    return f"Stand-in for {model}: no model was called. It received {received}: “{prompt[:200]}”"
 
 
 def describe_policy() -> dict[str, Any]:

@@ -49,6 +49,9 @@ body {
   font: 400 17px/1.55 "Sofia Sans", system-ui, sans-serif;
   overflow-x: clip;
 }
+main {
+  overflow-x: clip; /* on body it would only apply to the window, and phones would zoom out */
+}
 h1,
 h2,
 h3,
@@ -900,6 +903,9 @@ th {
 }
 .log {
   container: log / inline-size;
+  overflow-x: auto; /* no table may ever widen the page */
+  margin: -5px;
+  padding: 5px; /* room for the outline of a focused row */
 }
 .log table {
   font-size: 16px;
@@ -1637,6 +1643,31 @@ mark {
     display: none;
   }
 }
+@media (max-width: 1040px) {
+  .top {
+    gap: 16px;
+  }
+  .top nav {
+    gap: 0;
+  }
+  .top nav a {
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+  #engine-label {
+    display: none;
+  }
+  .engine summary {
+    white-space: nowrap;
+  }
+  .engine summary::before {
+    content: attr(data-short);
+    order: 1;
+  }
+  .engine summary::after {
+    order: 2;
+  }
+}
 @media (max-width: 720px) {
   .top {
     gap: 12px;
@@ -1646,16 +1677,6 @@ mark {
   }
   .engine {
     margin-left: auto;
-  }
-  #engine-label {
-    display: none;
-  }
-  .engine summary::before {
-    content: attr(data-short);
-    order: 1;
-  }
-  .engine summary::after {
-    order: 2;
   }
   .hero {
     padding-top: 26px;
@@ -1678,9 +1699,6 @@ mark {
     flex: 1 1 auto;
     padding: 0 4px;
     font-size: 15px;
-  }
-  .log {
-    overflow-x: auto;
   }
   .sign {
     font-size: 33px;
@@ -1730,6 +1748,20 @@ mark {
   }
 }
 @media (max-width: 355px) {
+  .top .name {
+    font-size: 17px;
+  }
+  .engine summary {
+    gap: 6px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .down .models {
+    font-size: 14px;
+  }
+  .down .segments span {
+    padding: 0 6px;
+  }
   .numbers {
     font-size: 14px;
   }
@@ -1743,8 +1775,22 @@ mark {
   .down .gauges {
     display: none;
   }
+  .down .provider[data-provider="openai"] {
+    left: 102px;
+  }
+  .down .provider[data-provider="anthropic"] {
+    left: 78px;
+  }
 }
-@container log (max-width: 640px) {
+@container log (max-width: 820px) {
+  .log :is(th, td):not([colspan]) {
+    padding-inline: 7px;
+  }
+  .log :is(th, td):nth-child(2) {
+    display: none;
+  }
+}
+@container log (max-width: 700px) {
   .log table {
     font-size: 15px;
   }
@@ -1767,7 +1813,7 @@ mark {
     margin-right: 6px;
   }
 }
-@container log (max-width: 315px) {
+@container log (max-width: 325px) {
   .log td button {
     display: flex;
     align-items: center;

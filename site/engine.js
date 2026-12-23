@@ -260,9 +260,8 @@ class StandIn {
     await this.clock.sleep((failing ? this.failureSeconds : this.answerSeconds) * 1000);
     if (failing) throw new ProviderFailure(this.name, "upstream_http_error");
     const prompt = messages.findLast((message) => message.role === "user")?.content ?? "";
-    const text =
-      `Stand-in for ${model}: no model was called. It received ${messages.length} messages, ` +
-      `the last one from you: “${[...prompt].slice(0, 200).join("")}”`;
+    const received = messages.length === 1 ? "one message, from you" : `${messages.length} messages, the last one from you`;
+    const text = `Stand-in for ${model}: no model was called. It received ${received}: “${[...prompt].slice(0, 200).join("")}”`;
     const sent = messages.reduce((sum, message) => sum + length(message.content), 0);
     return {
       text,
