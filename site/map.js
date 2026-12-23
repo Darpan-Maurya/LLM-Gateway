@@ -219,7 +219,14 @@ export class MapView extends EventTarget {
       this.now = time;
       this.elapsed = Math.min(60, time - last);
       last = time;
-      for (const train of this.#trains) this.#advance(train);
+      for (const train of this.#trains) {
+        try {
+          this.#advance(train);
+        } catch (error) {
+          this.#remove(train); // one train that is lost must not stop all the others
+          console.error(error);
+        }
+      }
       if (time - painted > 90) {
         painted = time;
         this.#paint();
@@ -460,14 +467,16 @@ export class MapView extends EventTarget {
   /** The trace of a request has begun. */
   attach(record) {
     if (this.still) return void this.#settleQuietly(record);
+    let team;
     for (const train of this.#trains) {
-      if (train.id && train.id === record.request_id) {
-        train.record = record;
-        return;
-      }
+      if (!train.id || train.id !== record.request_id) continue;
+      if (!train.record) return void (train.record = record);
+      // The server went away with this request, so the page sent it once more.
+      team = train.team;
+      this.#remove(train);
     }
-    // Sent from somewhere else, such as the visitor's terminal.
-    const team = record.spans.length ? summarise(record).team : null;
+    // Sent again, or from somewhere else, such as the visitor's terminal.
+    team ??= record.spans.length ? summarise(record).team : null;
     this.depart({ id: record.request_id, team: TEAMS.includes(team) ? team : "chat-app", record });
   }
 
@@ -485,19 +494,20 @@ export class MapView extends EventTarget {
 
   #advance(train) {
     const lost = this.now - train.departs > LOST_AFTER;
-    if (lost || train.journey.next().done) {
-      this.#trains.delete(train);
-      train.element.remove();
-      const line = this.#waiting[train.team];
-      if (line.includes(train)) line.splice(line.indexOf(train), 1);
-      return;
-    }
+    if (lost || train.journey.next().done) return this.#remove(train);
     const { x, y, angle } = this.tracks[train.track].at(train.distance);
     // Trains keep to their own side of a line that has traffic both ways.
     const side = ((angle + 90) * Math.PI) / 180;
     const dx = Math.cos(side) * train.side;
     const dy = Math.sin(side) * train.side;
     train.element.setAttribute("transform", `translate(${(x + dx).toFixed(1)} ${(y + dy).toFixed(1)}) rotate(${angle.toFixed(1)})`);
+  }
+
+  #remove(train) {
+    this.#trains.delete(train);
+    train.element.remove();
+    const line = this.#waiting[train.team];
+    if (line.includes(train)) line.splice(line.indexOf(train), 1);
   }
 
   /** Runs along the current track and arrives at `goal()` at the given time. */

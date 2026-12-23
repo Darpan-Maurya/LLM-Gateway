@@ -8,7 +8,7 @@
  */
 import { Gateway } from "./engine.js";
 
-const HOSTED = "https://llm-gateway-se2e.onrender.com";
+export const HOSTED = "https://llm-gateway-se2e.onrender.com";
 const REST_AFTER = 4 * 60_000; // nobody has touched the page for this long
 const GIVE_UP_AFTER = 4 * 60_000; // the server has had this long to wake
 
@@ -75,7 +75,8 @@ export class Service {
     this.#become("waking");
     while (session === this.#session) {
       try {
-        const { version, state } = (await this.#return()) ?? (await this.#settle());
+        const { version, state: first } = (await this.#return()) ?? (await this.#settle());
+        const state = await this.#catchUp(first);
         if (session !== this.#session) return;
         this.base = this.#server + this.#home;
         this.#stopLocal();
@@ -95,11 +96,7 @@ export class Service {
   async #return() {
     if (!this.#home) return null;
     try {
-      const { version, state } = await this.#ask(`${this.#home}/events`, {}, 90_000);
-      for (const [provider, mode] of Object.entries(this.#modes)) {
-        if (state.providers[provider] !== mode) await this.#order(provider, mode);
-      }
-      return { version, state };
+      return await this.#ask(`${this.#home}/events`, {}, 90_000);
     } catch (error) {
       if (error.status !== 404) throw error;
       this.#home = null;
@@ -116,6 +113,13 @@ export class Service {
     await this.#ask("/sandbox");
     this.#roundTrip = performance.now() - began;
     return { version: 0, state };
+  }
+
+  /** Passes on what the visitor switched in the page while the server was not ready. */
+  async #catchUp(state) {
+    const missed = () => Object.entries(this.#modes).find(([provider, mode]) => state.providers[provider] !== mode);
+    for (let order = missed(); order; order = missed()) ({ state } = await this.#order(...order));
+    return state;
   }
 
   #order(provider, mode) {

@@ -1,7 +1,7 @@
 /* Connects the map, the log and the station walls to whichever gateway is serving the page. */
 import { budgetChart, dollars, duration, nameOf, outageChart, queueChart, traceView } from "./charts.js";
 import { enrich, summarise } from "./engine.js";
-import { Service } from "./live.js";
+import { HOSTED, Service } from "./live.js";
 import { capacityOf, MapView, requestsLeft } from "./map.js";
 
 const $ = (id) => document.getElementById(id);
@@ -211,6 +211,11 @@ function describe(facts, record, group) {
       if (facts.fallback) {
         const first = facts.steps.find((step) => step.kind === "fallback");
         const tried = facts.steps.some((step) => step.kind === "call" && !step.ok);
+        if (group && !["one", "typed"].includes(group.kind)) {
+          if (group.told) return null; // once is enough for a whole group
+          group.told = true;
+          return [`${nameOf(facts.provider)} answers instead of ${nameOf(first.from)}, and nobody sees an error.`, 2];
+        }
         return tried
           ? [`${nameOf(facts.provider)} answered instead of ${nameOf(first.from)}. The caller waited ${duration(facts.ms)} and never saw an error.`, group ? 3 : 2]
           : [`${nameOf(first.from)} is cut off, so ${nameOf(facts.provider)} answers right away.`, 1];
@@ -363,7 +368,7 @@ function showStatus(status) {
 }
 
 function showAddress() {
-  const base = service.base ?? "https://llm-gateway-se2e.onrender.com/sandbox/your-gateway";
+  const base = service.base ?? `${HOSTED}/sandbox/your-gateway`;
   $("curl").textContent = `curl ${base}/v1/chat/completions \\
   -H "Authorization: Bearer ${policy.teams[0].api_key}" \\
   -H "Content-Type: application/json" \\

@@ -1299,7 +1299,7 @@ th {
 }
 .facts .number {
   padding-right: 0;
-  padding-left: 16px;
+  padding-left: 14px;
   white-space: nowrap;
 }
 #teams th:first-child {
@@ -1309,7 +1309,8 @@ th {
   width: 38%;
 }
 .numbers thead .number {
-  width: 17%;
+  width: 21%;
+  white-space: normal;
 }
 .alerts tbody th {
   color: inherit;
@@ -1674,7 +1675,12 @@ mark {
     grid-template-columns: minmax(0, 1fr);
   }
   .tabs button {
-    padding: 0 11px;
+    flex: 1 1 auto;
+    padding: 0 4px;
+    font-size: 15px;
+  }
+  .log {
+    overflow-x: auto;
   }
   .sign {
     font-size: 33px;
@@ -1711,6 +1717,32 @@ mark {
   .down .gauge b {
     margin-left: 0;
   }
+  .down .stop[data-stop="budget"] .gauges {
+    left: 62px;
+  }
+}
+@media (max-width: 380px) {
+  .numbers {
+    font-size: 15px;
+  }
+  .numbers .number {
+    padding-left: 8px;
+  }
+}
+@media (max-width: 355px) {
+  .numbers {
+    font-size: 14px;
+  }
+  .numbers .number {
+    padding-left: 5px;
+  }
+  .lede .actions {
+    flex-wrap: wrap;
+  }
+  .down .origin span,
+  .down .gauges {
+    display: none;
+  }
 }
 @container log (max-width: 640px) {
   .log table {
@@ -1725,6 +1757,26 @@ mark {
   }
   .log th:nth-child(5) {
     border-radius: 0 8px 8px 0;
+  }
+}
+@container log (max-width: 345px) {
+  .log :is(th, td):not([colspan]) {
+    padding-inline: 4px;
+  }
+  .log td button::before {
+    margin-right: 6px;
+  }
+}
+@container log (max-width: 315px) {
+  .log td button {
+    display: flex;
+    align-items: center;
+    line-height: 1.2;
+    text-align: left;
+    white-space: normal;
+  }
+  .log td button::before {
+    flex: none;
   }
 }
 @media (pointer: coarse) {
