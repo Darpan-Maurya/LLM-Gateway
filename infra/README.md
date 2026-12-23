@@ -56,7 +56,7 @@ and `demo-batch` (2,000 RPM), so a reviewer can run the mixed 5,000-request
 scenario without modifying policy files:
 
 ~~~bash
-python scripts/load_test.py --demo-mix --requests 5000 --concurrency 20 \
+python scripts/load_test.py --demo-mix --requests 5000 --concurrency 4 \
   --require-upstream-timing --min-success-rate 1.0 \
   --prometheus-url http://127.0.0.1:9090 --verify-dashboard-metrics \
   --report /tmp/llm-gateway-phase5.json

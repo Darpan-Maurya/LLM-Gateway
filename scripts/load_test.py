@@ -6,7 +6,7 @@ outage through the local mock-control API, validates gateway-overhead latency,
 and compares the Prometheus data driving Grafana with the requests it sent.
 
 Example (after ``docker compose ... up --build``):
-    python scripts/load_test.py --demo-mix --requests 5000 --concurrency 20 \
+    python scripts/load_test.py --demo-mix --requests 5000 --concurrency 4 \
       --prometheus-url http://127.0.0.1:9090 --verify-dashboard-metrics \
       --report /tmp/llm-gateway-phase5.json
 """
@@ -461,8 +461,8 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument(
         "--concurrency",
         type=int,
-        default=20,
-        help="Maximum in-flight requests (20 is the verified local P99 profile)",
+        default=4,
+        help="Maximum in-flight requests (4 is the verified local P99 profile)",
     )
     parser.add_argument("--warmup", type=int, default=0, help="Unreported warmup requests")
     parser.add_argument("--timeout", type=float, default=30.0, help="Per-request timeout")

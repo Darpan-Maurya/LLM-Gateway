@@ -12,6 +12,9 @@ For the highest-fidelity demo, keep using the local Compose stack in
 [../infra/README.md](../infra/README.md); it is the only environment that runs
 Alertmanager and the provider fault-injection API.
 
+Visitors do not come here first.  They open the page on Vercel, which works
+while this service is still asleep; see [step 6](#6-the-page-on-vercel).
+
 | Compose service | Free replacement |
 | --- | --- |
 | `gateway` | Render web service, public on `$PORT` |
@@ -21,7 +24,9 @@ Alertmanager and the provider fault-injection API.
 | `alertmanager`, `redis-exporter` | no counterpart; keep those demos local |
 
 ~~~
-internet → Render → gateway ──→ 127.0.0.1:9001  mock provider
+browser → Vercel, the page
+   └────→ Render → gateway ──→ 127.0.0.1:9001  mock provider
+                       ├── a private gateway per visitor, /sandbox/…
                        │
                        ├── rediss:// ──────→ Upstash
                        └── OTLP/HTTP ──────→ Grafana Cloud Tempo
@@ -126,16 +131,19 @@ Add it under **Environment**:
 | --- | --- |
 | `GATEWAY_REDIS_URL` | `rediss://default:<token>@<host>.upstash.io:6379` |
 
-Also set `GATEWAY_REDIS_REQUIRED=true`.  Left unset, a Redis failure silently
-falls back to per-process counters ([app/limits.py](../app/limits.py)) and the
-demo keeps serving traffic while quietly no longer being distributed — the
-failure mode you least want to discover mid-demo.  Set to `true`, a Redis error
-surfaces as a `500` instead.
+**Upstash deletes free databases that nobody uses.**  That is why
+[render.yaml](../render.yaml) sets `GATEWAY_REDIS_REQUIRED` to `false`: when the
+database is gone, the gateway goes on with per-process counters
+([app/limits.py](../app/limits.py)), and `/healthz` reports
+`"status": "degraded"` and `"state_store": "memory_fallback"`.
 
-The tradeoff is real: the free tier allows 500k commands per month, and each
-gateway request costs a handful, so a 5,000-request load run is roughly 20k.
-Exhaust that quota with `GATEWAY_REDIS_REQUIRED=true` and the gateway starts
-failing rather than degrading.
+Set it to `true` where several gateways share the counters and serving without
+them would be wrong.  A lost Redis then answers every chat request with a `503`
+and the code `state_store_unavailable`.  The value in `render.yaml` wins over
+one that was set by hand in the dashboard.
+
+The free tier allows 500k commands per month, and each gateway request costs a
+handful, so a 5,000-request load run is roughly 20k.
 
 ## 4. Dashboards with Grafana Cloud (optional)
 
@@ -255,6 +263,54 @@ The query URL ends `/api/prom` — not `/push`.
 > services have an ephemeral filesystem that resets on every redeploy and
 > spin-down.  Re-run `setup_demo.py` afterwards; it is idempotent.
 
+## 6. The page on Vercel
+
+[site/](../site/) is static: HTML, CSS and JavaScript modules, without a build
+step.  Sign up at [vercel.com](https://vercel.com) with GitHub — no card — and
+deploy the folder:
+
+~~~bash
+cd site
+npx vercel --prod
+~~~
+
+The page and the server have to know each other's address.  With your own
+hostnames, change them in four places:
+
+| Where | What |
+| --- | --- |
+| [site/live.js](../site/live.js) | the address of the Render service |
+| [site/vercel.json](../site/vercel.json) | the same address, in `connect-src` |
+| [site/index.html](../site/index.html) | both, in the examples and the link preview |
+| [deploy/render/Dockerfile](../deploy/render/Dockerfile) | `GATEWAY_SITE_URL`, the address of the page |
+
+The image switches on what the page needs:
+
+| Setting | Effect |
+| --- | --- |
+| `GATEWAY_SANDBOX_ENABLED=true` | `POST /sandbox` creates a private gateway for a visitor |
+| `GATEWAY_CORS_ORIGINS=*` | other sites may call the API; it uses keys and no cookies |
+| `GATEWAY_SITE_URL` | opening `/` on Render leads to the page |
+
+At most 24 private gateways exist at a time, each for up to 2,000 requests, and
+one is removed after ten minutes without use.  They share nothing with the
+public gateway: they use their own policy
+([config/sandbox.yaml](../config/sandbox.yaml)), count in memory, and stay out of
+`/metrics` and the exported traces.
+
+After changing a policy or a provider adapter, update what the page knows about
+them:
+
+~~~bash
+python scripts/build_site_data.py
+pytest -q tests/parity
+~~~
+
+To try the page against a gateway on your own machine, serve `site/` locally and
+open it with `?api=http://localhost:8000`.  Browsers open only six connections
+at a time over plain HTTP, so "Overspend the budget" refuses fewer calls there
+than on Render, which speaks HTTP/2.
+
 ## Security
 
 Public: the gateway's routes only.  Private: the mock provider, its
@@ -274,15 +330,15 @@ Before sharing the link:
 
 ## Known gaps
 
-- **Fault-injection demo.**  `/__control` is not publicly reachable, and free
-  services have no shell access, so the outage-and-fallback demo runs on the
-  local Compose stack.  That is the better venue anyway, since it needs the
-  Grafana panels side by side.
+- **Fault injection with dashboards.**  Visitors can take providers down in
+  their private gateway.  `/__control`, which does the same for the public
+  gateway, is not reachable, so an outage that shows up in Grafana still needs
+  the local Compose stack.
 - **Alerting.**  The rules in `prometheus/rules/` and the routing in
   `prometheus/alertmanager.yml` are not translated; recreate them as Grafana
   Cloud alert rules or keep alerting demos local.
 - **Cold starts.**  A sleeping service takes 30–60 seconds on the first request.
-  If you are linking this from a CV, visit it shortly beforehand.
+  Link to the page on Vercel instead: it opens at once and wakes the service up.
 - **750 hours/month.**  One always-on free service uses about 730, so a second
   free service in the same workspace would exhaust the allowance and suspend
   both.

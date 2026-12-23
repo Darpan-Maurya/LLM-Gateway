@@ -8,7 +8,7 @@ the dashboards/alerts, rather than an implementation detail.
 
 | Metric | Type | Required labels | Meaning |
 | --- | --- | --- | --- |
-| gateway_requests_total | Counter | team_id, provider, model_requested, model_served, priority, outcome, status_code | Completed gateway requests. outcome is a bounded value such as success, rate_limited, budget_exceeded, or provider_error. |
+| gateway_requests_total | Counter | team_id, provider, model_requested, model_served, priority, outcome, status_code | Completed gateway requests. outcome is a bounded value such as success, rate_limited, budget_exceeded, provider_error, or client_disconnected. The last one has status_code 499: the reader left while the answer was streaming. |
 | gateway_request_duration_seconds | Histogram | provider, model_served | End-to-end gateway request duration, including routing and the provider call. |
 | gateway_provider_requests_total | Counter | team_id, provider, model, status | Provider attempts. status must use success or error; retry attempts are counted independently. |
 | gateway_provider_request_duration_seconds | Histogram | provider, model | Time spent in each upstream provider attempt. |
@@ -48,6 +48,22 @@ gateway.latency_ms. Attributes are progressively enriched as the gateway learns
 the serving model, usage, and actual cost; initial auth and admission spans use
 safe sentinel values when those facts are not yet known. Never attach raw
 prompts, response content, authorization headers, API keys, or request IDs.
+
+`gateway.queue_wait_ms` is set on a provider call at the moment it leaves the
+priority queue. It is 0 for streams, which are not queued.
+
+Two span events explain a detour. Both sit on `gateway.provider_selection`:
+
+- `gateway.fallback` with gateway.fallback.from, gateway.fallback.to, and
+  gateway.fallback.reason;
+- `gateway.circuit_transition` with the provider, the model, and the new state.
+
+Spans are exported in batches of 64. The OpenTelemetry default of 512 holds the
+interpreter long enough to delay about 2% of requests; override it with
+OTEL_BSP_MAX_EXPORT_BATCH_SIZE.
+
+The private gateways of the demo page keep their metrics and spans to
+themselves. Neither reaches GET /metrics or the OTLP exporter.
 
 The Compose stack sets service.name=llm-gateway,
 service.namespace=llm-gateway, and deployment.environment=demo. The OTel
